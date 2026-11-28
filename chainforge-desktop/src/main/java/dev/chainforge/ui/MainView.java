@@ -124,7 +124,14 @@ public final class MainView {
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         scroll.getStyleClass().add("page-scroll");
-        root.setCenter(scroll);
+        if ("Simulations".equals(p)) {
+            scroll.setMinHeight(0);
+            VBox workspace = new VBox(scroll, simulations.actionBar());
+            VBox.setVgrow(scroll, Priority.ALWAYS);
+            root.setCenter(workspace);
+        } else {
+            root.setCenter(scroll);
+        }
     }
 
     void notifyStatus(String s) {

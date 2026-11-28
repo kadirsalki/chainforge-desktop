@@ -5,7 +5,9 @@ import java.util.*;
 public final class NetworkRegistry {
     private final Map<String, ChainAdapter> adapters = new LinkedHashMap<>();
 
-    /** Adapters are created per configured network by {@link AdapterFactory}; register extras here if needed. */
+    /**
+     * Adapters are created per configured network by {@link AdapterFactory}; register extras here if needed.
+     */
     public NetworkRegistry() {
     }
 

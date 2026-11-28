@@ -4,21 +4,13 @@ import dev.chainforge.core.AdapterFactory;
 import dev.chainforge.core.ChainAdapter;
 import dev.chainforge.data.Repository;
 import dev.chainforge.evm.EvmAdapter;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+
+import java.util.*;
 import java.util.function.Function;
 
 import static dev.chainforge.ui.NetworkSupport.nativeAssetFor;
 import static dev.chainforge.ui.NetworkSupport.walletMatchesNetwork;
-import static dev.chainforge.ui.ViewSupport.localTime;
-import static dev.chainforge.ui.ViewSupport.rootMessage;
-import static dev.chainforge.ui.ViewSupport.safe;
+import static dev.chainforge.ui.ViewSupport.*;
 
 final class TransactionHistory {
     private final Function<Repository.Network, ChainAdapter> adapterFor;
@@ -27,7 +19,20 @@ final class TransactionHistory {
         this.adapterFor = adapterFor;
     }
 
-    record SyncResult(int updated, int checked, List<String> problems) {
+    record SyncResult(Set<IncomingKey> incoming, int checked, List<String> problems) {
+        int updated() {
+            return incoming.size();
+        }
+    }
+
+    record IncomingKey(String network, String hash, String recipient, String asset) {
+        IncomingKey {
+            if (asset != null && asset.regionMatches(true, 0, "ERC20:", 0, 6)) asset = asset.toLowerCase(Locale.ROOT);
+        }
+
+        static IncomingKey from(Repository.Tx tx) {
+            return new IncomingKey(tx.network(), tx.hash(), tx.to(), tx.asset());
+        }
     }
 
     private record TransactionKey(String network, String hash) {
@@ -56,7 +61,8 @@ final class TransactionHistory {
                     var key = new TransactionKey(tx.network(), tx.hash());
                     ChainAdapter.StatusResult result = results.computeIfAbsent(key, ignored -> adapter.checkTransactionStatus(tx.hash()).join());
                     String next = safe(result.status()).toUpperCase(Locale.ROOT);
-                    if (unknown && !"CONFIRMED".equals(next) && !"SUCCESS".equals(next) && !"FAILED".equals(next)) continue;
+                    if (unknown && !"CONFIRMED".equals(next) && !"SUCCESS".equals(next) && !"FAILED".equals(next))
+                        continue;
                     String fee = result.fee() != null ? result.fee() : tx.fee();
                     if (!next.equals(current) || !Objects.equals(fee, tx.fee()) || !Objects.equals(result.error(), tx.error())) {
                         changed |= bitcoinOutput ? Repository.updatePolledBitcoinOutputs(tx, next, fee, result.error())
@@ -70,7 +76,8 @@ final class TransactionHistory {
     }
 
     SyncResult syncIncoming() {
-        int changed = 0, checked = 0;
+        Set<IncomingKey> changed = new HashSet<>();
+        int checked = 0;
         boolean scanComplete = false;
         List<String> problems = new ArrayList<>();
         Set<String> successfulNetworks = new HashSet<>(), failedNetworks = new HashSet<>();
@@ -94,7 +101,7 @@ final class TransactionHistory {
                                 continue; // sent to itself
                             String asset = ChainAdapter.NATIVE.equals(t.asset()) ? nativeAssetFor(net) : t.asset();
                             if (Repository.addIncomingTx(net.key(), t.hash(), t.from(), t.to(), t.amount(), asset, t.fee(), t.status(), t.timestamp(), t.tokenSymbol()))
-                                changed++;
+                                changed.add(new IncomingKey(net.key(), t.hash(), t.to(), asset));
                         }
                     } catch (Exception ex) {
                         problems.add(w.name() + " · " + net.name() + ": " + rootMessage(ex));
@@ -116,7 +123,7 @@ final class TransactionHistory {
                 problems.add("Could not save sync history: " + rootMessage(ex));
             }
         }
-        return new SyncResult(changed, checked, List.copyOf(problems));
+        return new SyncResult(Set.copyOf(changed), checked, List.copyOf(problems));
     }
 
     List<String> syncDetails() throws Exception {

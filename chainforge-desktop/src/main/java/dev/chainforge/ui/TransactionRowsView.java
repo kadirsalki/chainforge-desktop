@@ -1,34 +1,16 @@
 package dev.chainforge.ui;
 
 import dev.chainforge.data.Repository;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import javafx.geometry.Pos;
-import javafx.scene.control.Button;
-import javafx.scene.control.Hyperlink;
-import javafx.scene.control.Label;
-import javafx.scene.control.TableCell;
-import javafx.scene.control.TableColumn;
-import javafx.scene.control.TableView;
-import javafx.scene.control.Tooltip;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
 
-import static dev.chainforge.ui.NetworkSupport.explorerName;
-import static dev.chainforge.ui.NetworkSupport.explorerTxUrl;
-import static dev.chainforge.ui.NetworkSupport.networkByKey;
-import static dev.chainforge.ui.NetworkSupport.recipientDisplay;
-import static dev.chainforge.ui.ViewSupport.alignedCardRows;
-import static dev.chainforge.ui.ViewSupport.muted;
-import static dev.chainforge.ui.ViewSupport.safe;
-import static dev.chainforge.ui.ViewSupport.shortHash;
-import static dev.chainforge.ui.ViewSupport.statusStyle;
+import java.math.BigDecimal;
+import java.util.*;
+import java.util.function.Consumer;
+
+import static dev.chainforge.ui.NetworkSupport.*;
+import static dev.chainforge.ui.ViewSupport.*;
 
 final class TransactionRowsView {
     private final MainView app;
@@ -37,81 +19,101 @@ final class TransactionRowsView {
         this.app = app;
     }
 
-    GridPane cards(List<Repository.Tx> rows, Map<String, String> tokenSymbols) {
-        List<Region> cards = new ArrayList<>();
-
-        for (var t : rows) {
-            VBox card = new VBox(12);
-            card.getStyleClass().add("transaction-card");
-            card.setPrefWidth(350);
-            card.setMinWidth(260);
-            card.setMaxWidth(420);
-
-            // Header deliberately contains only status and amount. Token
-            // contracts and hashes are rendered below, never beside amount.
-            HBox heading = new HBox(10);
-            heading.setAlignment(Pos.CENTER_LEFT);
-            boolean incoming = "IN".equals(t.direction());
-            Label dir = new Label(incoming ? "↓ IN" : "↑ OUT");
-            dir.getStyleClass().add(incoming ? "tx-dir-in" : "tx-dir-out");
-            dir.setMinWidth(Region.USE_PREF_SIZE);
-            Label status = new Label(safe(t.status()).toUpperCase(Locale.ROOT));
-            status.getStyleClass().add(statusStyle(t.status()));
-            status.setMinWidth(Region.USE_PREF_SIZE);
-            status.setMaxWidth(Region.USE_PREF_SIZE);
-            status.setWrapText(false);
-
-            Region spacer = new Region();
-            HBox.setHgrow(spacer, Priority.ALWAYS);
-            String asset = safe(t.asset());
-            boolean erc20 = asset.toUpperCase(Locale.ROOT).startsWith("ERC20:");
-            String tokenSymbol = erc20 ? tokenSymbols.getOrDefault(t.network() + "|" + asset.substring(asset.indexOf(':') + 1).trim().toLowerCase(Locale.ROOT), t.tokenSymbol()) : null;
-            String amountAsset = erc20 ? (tokenSymbol != null ? tokenSymbol : "ERC20") : asset;
-            Label amount = new Label((incoming ? "+" : "") + safe(t.amount()) + " " + amountAsset);
-            amount.getStyleClass().add(incoming ? "transaction-amount-in" : "transaction-amount");
-            amount.setWrapText(true);
-            amount.setMaxWidth(190);
-            amount.setTextOverrun(javafx.scene.control.OverrunStyle.CLIP);
-            heading.getChildren().addAll(dir, status, spacer, amount);
-
-            card.getChildren().add(heading);
-            card.getChildren().add(transactionField("NETWORK", safe(t.network()), false));
-
-            if (erc20) {
-                String contract = asset.substring(asset.indexOf(':') + 1).trim();
-                if (tokenSymbol != null) card.getChildren().add(transactionField("ASSET", tokenSymbol, false));
-                card.getChildren().add(transactionField("TOKEN CONTRACT ADDRESS", contract, true));
-            } else {
-                card.getChildren().add(transactionField("ASSET", asset, false));
-            }
-
-            card.getChildren().addAll(
-                    transactionField("FROM", safe(t.from()), true),
-                    transactionField("TO", recipientDisplay(safe(t.to())), true),
-                    transactionField("TRANSACTION HASH", safe(t.hash()), true),
-                    transactionField("FEE", safe(t.fee()), false),
-                    transactionField("CREATED", safe(t.created()), false)
-            );
-
-            if (t.error() != null && !t.error().isBlank()) {
-                Label errorDetails = muted("Details: " + t.error());
-                errorDetails.setWrapText(true);
-                errorDetails.setMaxWidth(Double.MAX_VALUE);
-                card.getChildren().add(errorDetails);
-            }
-
-            if (t.hash() != null && !t.hash().isBlank()) {
-                String explorer = explorerTxUrl(t.network(), t.hash());
-                Hyperlink link = new Hyperlink("Open in " + explorerName(t.network()));
-                link.setOnAction(e -> app.openExplorer(explorer));
-                card.getChildren().add(link);
-            }
-            cards.add(card);
-        }
-        return alignedCardRows(cards, 350, 14);
+    record Sort(String column, TableColumn.SortType direction) {
     }
 
-    /** Asset as the user knows it: ETH / AVAX / BTC..., a tracked token's symbol, or "ERC20 · 0x12…ab" for unknown tokens. */
+    GridPane cards(List<Repository.Tx> rows, Map<String, String> tokenSymbols, Map<String, String> networks,
+                   Long selected, Consumer<Repository.Tx> select) {
+        List<Region> cards = new ArrayList<>();
+        var selectedCard = new javafx.beans.property.SimpleObjectProperty<Region>();
+        for (var tx : rows) {
+            boolean incoming = "IN".equals(tx.direction());
+            VBox card = new VBox(10);
+            card.getStyleClass().add("transaction-card");
+            if (selected != null && selected == tx.id()) {
+                selectedCard.set(card);
+                card.getStyleClass().add("transaction-card-selected");
+            }
+            card.setPrefWidth(315);
+            HBox badges = new HBox(6, badge(incoming ? "↓ IN" : "↑ OUT", incoming ? "tx-dir-in" : "tx-dir-out"),
+                    badge(safe(tx.status()), statusStyle(tx.status())));
+            Label amount = new Label((incoming ? "+" : "") + safe(tx.amount()) + " " + txAssetLabel(tx, tokenSymbols));
+            amount.getStyleClass().add("transaction-card-amount");
+            amount.setWrapText(true);
+            VBox.setVgrow(amount, Priority.ALWAYS);
+            Label metadata = muted(networks.get(tx.network()) + " · " + safe(tx.created()) + " UTC");
+            metadata.setWrapText(true);
+            Button details = new Button("View details");
+            details.getStyleClass().add("secondary");
+            details.setOnAction(e -> {
+                var previous = selectedCard.get();
+                if (previous != null) previous.getStyleClass().remove("transaction-card-selected");
+                card.getStyleClass().add("transaction-card-selected");
+                selectedCard.set(card);
+                select.accept(tx);
+            });
+            card.getChildren().addAll(badges, amount, metadata, details);
+            cards.add(card);
+        }
+        return alignedCardRows(cards, 315, 14);
+    }
+
+    VBox details(Repository.Tx tx, Map<String, String> symbols, Runnable close) {
+        VBox detail = ViewSupport.panel();
+        detail.getStyleClass().add("transaction-inspector");
+        detail.setMinWidth(280);
+        detail.setPrefWidth(315);
+        detail.setMaxWidth(315);
+        Button dismiss = new Button("×");
+        dismiss.setAccessibleText("Close transaction details");
+        dismiss.setTooltip(new Tooltip("Close transaction details"));
+        dismiss.getStyleClass().addAll("secondary", "inspector-dismiss");
+        dismiss.setOnAction(e -> close.run());
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        HBox header = new HBox(8, section("TRANSACTION DETAILS"), gap, dismiss);
+        header.setAlignment(Pos.CENTER_LEFT);
+
+        boolean incoming = "IN".equals(tx.direction());
+        Label amount = new Label((incoming ? "+" : "") + safe(tx.amount()) + " " + txAssetLabel(tx, symbols));
+        amount.getStyleClass().add("transaction-card-amount");
+        amount.setWrapText(true);
+        detail.getChildren().addAll(header, amount,
+                new HBox(6, badge(incoming ? "↓ IN" : "↑ OUT", incoming ? "tx-dir-in" : "tx-dir-out"),
+                        badge(safe(tx.status()), statusStyle(tx.status()))),
+                transactionField("Network", networkNameOrKey(tx.network()), false),
+                transactionField("From", safe(tx.from()), true),
+                transactionField("To", recipientDisplay(safe(tx.to())), true));
+        String asset = safe(tx.asset());
+        if (asset.toUpperCase(Locale.ROOT).startsWith("ERC20:"))
+            detail.getChildren().add(transactionField("Token contract", asset.substring(6).trim(), true));
+        if (tx.hash() != null && !tx.hash().isBlank()) {
+            detail.getChildren().add(transactionField("Transaction hash", tx.hash(), false));
+            Button copy = new Button("Copy hash");
+            copy.getStyleClass().add("secondary");
+            copy.setOnAction(e -> app.copyToClipboard(tx.hash(), "Transaction hash copied."));
+            Button explorer = new Button("Open in explorer");
+            explorer.getStyleClass().add("secondary");
+            explorer.setOnAction(e -> app.openExplorer(explorerTxUrl(tx.network(), tx.hash())));
+            detail.getChildren().add(new FlowPane(6, 6, copy, explorer));
+        }
+        detail.getChildren().add(transactionField("Created (UTC)", safe(tx.created()), false));
+        if (tx.fee() != null && !tx.fee().isBlank()) detail.getChildren().add(transactionField("Fee", tx.fee(), false));
+        if (tx.error() != null && !tx.error().isBlank())
+            detail.getChildren().add(transactionField("Error details", tx.error(), false));
+        return detail;
+    }
+
+    private static Label badge(String value, String style) {
+        Label label = new Label(value);
+        label.getStyleClass().add(style);
+        label.setMinWidth(Region.USE_PREF_SIZE);
+        return label;
+    }
+
+    /**
+     * Asset as the user knows it: ETH / AVAX / BTC..., a tracked token's symbol, or "ERC20 · 0x12…ab" for unknown tokens.
+     */
     static String txAssetLabel(Repository.Tx t, Map<String, String> tokenSymbols) {
         String asset = safe(t.asset());
         if (!asset.toUpperCase(Locale.ROOT).startsWith("ERC20:")) return asset;
@@ -128,33 +130,75 @@ final class TransactionRowsView {
         }
     }
 
-    TableView<Repository.Tx> table(List<Repository.Tx> rows, Map<String, String> tokenSymbols) {
+    TableView<Repository.Tx> table(List<Repository.Tx> rows, Map<String, String> tokenSymbols,
+                                   Map<String, String> networkNames, Long selected, Sort previousSort,
+                                   Consumer<Repository.Tx> select, Consumer<Sort> saveSort) {
         TableView<Repository.Tx> table = new TableView<>();
         table.getStyleClass().add("transaction-table");
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         table.setFixedCellSize(42);
+        table.setMinWidth(0);
         table.setPrefHeight(34 + 42 * Math.min(rows.size(), 12));
-        Map<String, String> networkNames = new HashMap<>();
-        for (var row : rows) networkNames.computeIfAbsent(row.network(), TransactionRowsView::networkNameOrKey);
 
+        var network = transactionColumn("Network", 115, t -> networkNames.get(t.network()));
+        network.visibleProperty().bind(table.widthProperty().greaterThanOrEqualTo(560));
+        var timestamp = transactionColumn("Created (UTC)", 133, t -> safe(t.created()));
+        timestamp.setId("date");
+        timestamp.setSortable(true);
+        var amount = new TableColumn<Repository.Tx, Repository.Tx>("Amount");
+        amount.setId("amount");
+        amount.setPrefWidth(115);
+        amount.setCellValueFactory(cell -> new javafx.beans.property.ReadOnlyObjectWrapper<>(cell.getValue()));
+        amount.setComparator(Comparator.comparing(tx -> numericAmount(tx.amount()), Comparator.nullsLast(BigDecimal::compareTo)));
+        amount.setCellFactory(column -> new TableCell<>() {
+            @Override
+            protected void updateItem(Repository.Tx tx, boolean empty) {
+                super.updateItem(tx, empty);
+                setText(empty || tx == null ? null : safe(tx.amount()) + " " + txAssetLabel(tx, tokenSymbols));
+            }
+        });
         table.getColumns().addAll(List.of(
-                transactionBadgeColumn("Direction", 86, Repository.Tx::direction,
+                transactionBadgeColumn("Direction", 72, Repository.Tx::direction,
                         value -> "IN".equals(value) ? "↓ IN" : "↑ OUT",
                         value -> "IN".equals(value) ? "tx-dir-in" : "tx-dir-out"),
-                transactionColumn("Network", 130, t -> networkNames.get(t.network())),
-                transactionColumn("Amount", 120, t -> safe(t.amount()) + " " + txAssetLabel(t, tokenSymbols)),
-                transactionBadgeColumn("Status", 100, t -> safe(t.status()),
+                network, amount,
+                transactionBadgeColumn("Status", 89, t -> safe(t.status()),
                         value -> value.toUpperCase(Locale.ROOT), ViewSupport::statusStyle),
-                transactionColumn("From", 105, t -> safe(t.from())),
-                transactionColumn("To", 105, t -> recipientDisplay(safe(t.to()))),
-                transactionColumn("Created (UTC)", 145, t -> safe(t.created()))
+                timestamp,
+                hashColumn()
         ));
+        table.getItems().setAll(rows);
+        if (previousSort != null) {
+            var column = "amount".equals(previousSort.column()) ? amount : timestamp;
+            column.setSortType(previousSort.direction());
+            table.getSortOrder().add(column);
+        }
+        if (selected != null)
+            rows.stream().filter(tx -> tx.id() == selected).findFirst().ifPresent(table.getSelectionModel()::select);
+        table.getSelectionModel().selectedItemProperty().addListener((observable, previous, tx) -> {
+            if (tx != null) select.accept(tx);
+        });
+        table.setSortPolicy(source -> {
+            var order = source.getSortOrder();
+            if (order.isEmpty()) {
+                Repository.Tx selection = source.getSelectionModel().getSelectedItem();
+                source.getItems().setAll(rows);
+                if (selection != null) source.getSelectionModel().select(selection);
+                saveSort.accept(null);
+                return true;
+            }
+            saveSort.accept(new Sort(order.getFirst().getId(), order.getFirst().getSortType()));
+            return TableView.DEFAULT_SORT_POLICY.call(source);
+        });
+        return table;
+    }
 
-        TableColumn<Repository.Tx, Repository.Tx> hash = new TableColumn<>("Transaction hash");
-        hash.setPrefWidth(130);
-        hash.setSortable(false);
-        hash.setCellValueFactory(cell -> new javafx.beans.property.ReadOnlyObjectWrapper<>(cell.getValue()));
-        hash.setCellFactory(column -> new TableCell<>() {
+    private TableColumn<Repository.Tx, Repository.Tx> hashColumn() {
+        var column = new TableColumn<Repository.Tx, Repository.Tx>("Hash");
+        column.setPrefWidth(90);
+        column.setSortable(false);
+        column.setCellValueFactory(cell -> new javafx.beans.property.ReadOnlyObjectWrapper<>(cell.getValue()));
+        column.setCellFactory(c -> new TableCell<>() {
             private final Hyperlink link = new Hyperlink();
             private final Tooltip tooltip = new Tooltip();
 
@@ -162,19 +206,39 @@ final class TransactionRowsView {
             protected void updateItem(Repository.Tx tx, boolean empty) {
                 super.updateItem(tx, empty);
                 setGraphic(null);
+                setText(null);
                 link.setOnAction(null);
-                if (empty || tx == null || tx.hash() == null || tx.hash().isBlank()) return;
-                String value = tx.hash();
-                link.setText(shortHash(value));
-                tooltip.setText(value);
+                if (empty || tx == null) return;
+                if (tx.hash() == null || tx.hash().isBlank()) {
+                    setText("—");
+                    return;
+                }
+                link.setText(shortHash(tx.hash()));
+                tooltip.setText(tx.hash());
                 link.setTooltip(tooltip);
-                link.setOnAction(e -> app.openExplorer(explorerTxUrl(tx.network(), value)));
+                link.setOnAction(e -> app.openExplorer(explorerTxUrl(tx.network(), tx.hash())));
                 setGraphic(link);
             }
         });
-        table.getColumns().add(hash);
-        table.getItems().setAll(rows);
-        return table;
+        return column;
+    }
+
+    static BigDecimal numericAmount(String value) {
+        if (value == null) return null;
+        try {
+            return new BigDecimal(value);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    static List<Repository.Tx> sortedForExport(List<Repository.Tx> rows, Sort sort) {
+        if (sort == null) return rows;
+        Comparator<Repository.Tx> comparator = "amount".equals(sort.column())
+                ? Comparator.comparing(tx -> numericAmount(tx.amount()), Comparator.nullsLast(BigDecimal::compareTo))
+                : Comparator.comparing(tx -> safe(tx.created()));
+        if (sort.direction() == TableColumn.SortType.DESCENDING) comparator = comparator.reversed();
+        return rows.stream().sorted(comparator).toList();
     }
 
     private static TableColumn<Repository.Tx, String> transactionBadgeColumn(

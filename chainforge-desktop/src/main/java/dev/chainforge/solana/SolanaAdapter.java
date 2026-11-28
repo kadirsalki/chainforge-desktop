@@ -36,7 +36,8 @@ public final class SolanaAdapter implements ChainAdapter {
     private final String rpc;
 
     public SolanaAdapter(String networkKey, String rpc) {
-        if (rpc == null || rpc.isBlank()) throw new IllegalArgumentException("Solana RPC URL is empty for " + networkKey);
+        if (rpc == null || rpc.isBlank())
+            throw new IllegalArgumentException("Solana RPC URL is empty for " + networkKey);
         this.networkKey = networkKey;
         this.rpc = rpc.trim();
     }
@@ -134,7 +135,8 @@ public final class SolanaAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset) {
-        return transfer(privateKey, to, amount, asset, ignored -> {});
+        return transfer(privateKey, to, amount, asset, ignored -> {
+        });
     }
 
     @Override
@@ -215,7 +217,9 @@ public final class SolanaAdapter implements ChainAdapter {
         }
     }
 
-    /** Native SOL received by the address: recent signatures, then the account's lamport delta per transaction. */
+    /**
+     * Native SOL received by the address: recent signatures, then the account's lamport delta per transaction.
+     */
     @Override
     public CompletableFuture<List<IncomingTx>> fetchIncoming(String address, Set<String> knownHashes) {
         return CompletableFuture.supplyAsync(() -> {

@@ -18,7 +18,9 @@ public interface ChainAdapter {
 
     CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset);
 
-    /** Reports the transaction hash when broadcast is acknowledged, before waiting for confirmation. */
+    /**
+     * Reports the transaction hash when broadcast is acknowledged, before waiting for confirmation.
+     */
     default CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset,
                                                        Consumer<String> onBroadcast) {
         return transfer(privateKey, to, amount, asset);
@@ -38,7 +40,8 @@ public interface ChainAdapter {
      * @param asset     {@link #NATIVE} for the network's own coin, otherwise ERC20:&lt;contract&gt;
      * @param timestamp UTC "yyyy-MM-dd HH:mm:ss" (same format SQLite CURRENT_TIMESTAMP uses) or null
      */
-    record IncomingTx(String hash, String from, String to, String amount, String asset, String status, String fee, String timestamp, String tokenSymbol) {
+    record IncomingTx(String hash, String from, String to, String amount, String asset, String status, String fee,
+                      String timestamp, String tokenSymbol) {
         public IncomingTx(String hash, String from, String to, String amount, String asset, String status, String fee, String timestamp) {
             this(hash, from, to, amount, asset, status, fee, timestamp, null);
         }
@@ -46,7 +49,9 @@ public interface ChainAdapter {
 
     String NATIVE = "NATIVE";
 
-    /** Formats epoch seconds like SQLite's CURRENT_TIMESTAMP (UTC, "yyyy-MM-dd HH:mm:ss"). */
+    /**
+     * Formats epoch seconds like SQLite's CURRENT_TIMESTAMP (UTC, "yyyy-MM-dd HH:mm:ss").
+     */
     static String utc(long epochSeconds) {
         return java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(java.time.ZoneOffset.UTC)
                 .format(java.time.Instant.ofEpochSecond(epochSeconds));

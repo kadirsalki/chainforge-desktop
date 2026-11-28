@@ -1,16 +1,13 @@
 package dev.chainforge.ui;
 
-import java.util.List;
-import java.util.Locale;
 import javafx.geometry.Insets;
 import javafx.scene.control.Button;
 import javafx.scene.control.Control;
 import javafx.scene.control.Label;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
+
+import java.util.List;
+import java.util.Locale;
 
 final class ViewSupport {
     private ViewSupport() {
@@ -74,6 +71,13 @@ final class ViewSupport {
     static Button primary(String text, Runnable action) {
         Button b = new Button(text);
         b.getStyleClass().add("primary");
+        b.setOnAction(e -> action.run());
+        return b;
+    }
+
+    static Button secondary(String text, Runnable action) {
+        Button b = new Button(text);
+        b.getStyleClass().add("secondary");
         b.setOnAction(e -> action.run());
         return b;
     }

@@ -1,25 +1,15 @@
 package dev.chainforge.ui;
 
 import dev.chainforge.data.Repository;
-import java.util.Locale;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.Separator;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.TilePane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 
-import static dev.chainforge.ui.ViewSupport.muted;
-import static dev.chainforge.ui.ViewSupport.pageShell;
-import static dev.chainforge.ui.ViewSupport.panel;
-import static dev.chainforge.ui.ViewSupport.primary;
-import static dev.chainforge.ui.ViewSupport.safe;
-import static dev.chainforge.ui.ViewSupport.section;
-import static dev.chainforge.ui.ViewSupport.shortHash;
-import static dev.chainforge.ui.ViewSupport.stat;
+import java.util.Locale;
+
+import static dev.chainforge.ui.ViewSupport.*;
 
 final class OverviewView {
     private final MainView app;
@@ -89,7 +79,7 @@ final class OverviewView {
         } catch (Exception ex) {
             table.getChildren().add(muted(ex.getMessage()));
         }
-        HBox actions = new HBox(10, primary("+ Create wallet", () -> app.showPage("Wallets")), primary("+ Add recipients", () -> app.showPage("Recipients")), primary("+ New simulation", () -> app.showPage("Simulations")));
+        HBox actions = new HBox(10, secondary("+ Create wallet", () -> app.showPage("Wallets")), secondary("+ Add recipients", () -> app.showPage("Recipients")), primary("+ New simulation", () -> app.showPage("Simulations")));
         monitor.getChildren().addAll(heading, muted("Execution progress"), bar, labels);
         v.getChildren().addAll(stats, monitor, actions, table, muted("MAINNET DISABLED BY DEFAULT  •  LOCAL SQLITE  •  AES-256-GCM ENCRYPTED WALLET STORAGE"));
         return v;

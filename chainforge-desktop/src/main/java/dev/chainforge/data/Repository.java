@@ -32,7 +32,9 @@ public final class Repository {
                           boolean testnet, boolean enabled, String nativeSymbol) {
     }
 
-    /** Ticker of the native coin when a network row has none stored (ETH for any EVM chain, SOL, BTC, XRP). */
+    /**
+     * Ticker of the native coin when a network row has none stored (ETH for any EVM chain, SOL, BTC, XRP).
+     */
     public static String defaultSymbol(String family) {
         if (family == null) return "ETH";
         return switch (family.toUpperCase()) {
@@ -207,7 +209,9 @@ public final class Repository {
         return new Tx(r.getLong("id"), r.getString("network_key"), r.getString("tx_hash"), r.getString("from_address"), r.getString("to_address"), r.getString("amount"), r.getString("asset"), r.getString("fee"), r.getString("status"), r.getString("error"), r.getString("created_at"), dir == null || dir.isBlank() ? "OUT" : dir, r.getString("token_symbol"));
     }
 
-    /** Transfers sent by one simulation batch, in execution order. */
+    /**
+     * Transfers sent by one simulation batch, in execution order.
+     */
     public static List<Tx> txsForJob(long jobId) throws SQLException {
         var out = new ArrayList<Tx>();
         try (var c = Database.connect(); var p = c.prepareStatement("SELECT * FROM transactions WHERE job_id=? ORDER BY id ASC")) {
@@ -250,7 +254,8 @@ public final class Repository {
     }
 
     public record SimulationTemplate(String name, String network, String asset, long groupId, String minAmount,
-                                     String maxAmount, String minDelay, String minUnit, String maxDelay, String maxUnit, boolean bitcoinBatch) {
+                                     String maxAmount, String minDelay, String minUnit, String maxDelay, String maxUnit,
+                                     boolean bitcoinBatch) {
         @Override
         public String toString() {
             return name;
@@ -328,7 +333,9 @@ public final class Repository {
         }
     }
 
-    /** Hashes already stored as received by this wallet on this network. */
+    /**
+     * Hashes already stored as received by this wallet on this network.
+     */
     public static java.util.Set<String> knownIncomingHashes(String network, String address) throws SQLException {
         var out = new java.util.HashSet<String>();
         try (var c = Database.connect(); var p = c.prepareStatement("SELECT tx_hash FROM transactions WHERE direction='IN' AND network_key=? AND to_address=?")) {
@@ -341,7 +348,9 @@ public final class Repository {
         return out;
     }
 
-    /** Stores a received transfer or fills its missing token symbol. Returns true when a row changes. */
+    /**
+     * Stores a received transfer or fills its missing token symbol. Returns true when a row changes.
+     */
     public static boolean addIncomingTx(String network, String hash, String from, String to, String amount, String asset, String fee, String status, String timestamp, String tokenSymbol) throws SQLException {
         String sql = """
                 INSERT OR IGNORE INTO transactions(network_key,tx_hash,from_address,to_address,amount,asset,fee,status,direction,created_at,token_symbol)
@@ -499,7 +508,8 @@ public final class Repository {
                         row.setString(5, asset);
                         row.setLong(6, id);
                         row.setObject(7, transfer.retryOf());
-                        if (row.executeUpdate() != 1) throw new SQLException("A selected transfer is no longer eligible for retry.");
+                        if (row.executeUpdate() != 1)
+                            throw new SQLException("A selected transfer is no longer eligible for retry.");
                     }
                 }
                 c.commit();

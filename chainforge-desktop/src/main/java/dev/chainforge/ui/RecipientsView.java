@@ -1,40 +1,24 @@
 package dev.chainforge.ui;
 
 import dev.chainforge.data.Repository;
+import javafx.geometry.Pos;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
+import javafx.stage.FileChooser;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+
 import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import javafx.geometry.Pos;
-import javafx.scene.control.Button;
-import javafx.scene.control.ComboBox;
-import javafx.scene.control.Label;
-import javafx.scene.control.ListCell;
-import javafx.scene.control.TextArea;
-import javafx.scene.control.TextField;
-import javafx.scene.control.Tooltip;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
-import javafx.stage.FileChooser;
-import org.yaml.snakeyaml.LoaderOptions;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.SafeConstructor;
 
-import static dev.chainforge.ui.ViewSupport.alignedCardRows;
-import static dev.chainforge.ui.ViewSupport.muted;
-import static dev.chainforge.ui.ViewSupport.pageShell;
-import static dev.chainforge.ui.ViewSupport.panel;
-import static dev.chainforge.ui.ViewSupport.primary;
-import static dev.chainforge.ui.ViewSupport.rootMessage;
-import static dev.chainforge.ui.ViewSupport.safe;
-import static dev.chainforge.ui.ViewSupport.section;
 import static dev.chainforge.ui.NetworkSupport.recipientDisplay;
 import static dev.chainforge.ui.NetworkSupport.storedRecipient;
+import static dev.chainforge.ui.ViewSupport.*;
 
 final class RecipientsView {
     private final MainView app;
@@ -74,7 +58,7 @@ final class RecipientsView {
         };
         reload.run();
         network.setOnAction(e -> reload.run());
-        Button newGroup = primary("+ New group", () -> {
+        Button newGroup = secondary("+ New group", () -> {
             String n = app.ask("Create recipient group", "Group name:", false).orElse("").trim();
             if (n.isBlank()) return;
             try {
@@ -146,7 +130,7 @@ final class RecipientsView {
         TextArea bulk = new TextArea();
         bulk.setPromptText("Paste addresses, one per line (optionally \"label,address\"). XRP: \"address,tag\" or \"label,address,tag\". YAML import accepts a list or { recipients: [...] } with optional destination_tag.");
         bulk.setPrefRowCount(5);
-        HBox imports = new HBox(10, primary("Import pasted list", () -> importPastedToGroup(network.getValue(), group.getValue(), bulk.getText())), primary("Import YAML file…", () -> importYamlToGroup(network.getValue(), group.getValue())));
+        HBox imports = new HBox(10, secondary("Import pasted list", () -> importPastedToGroup(network.getValue(), group.getValue(), bulk.getText())), secondary("Import YAML file…", () -> importYamlToGroup(network.getValue(), group.getValue())));
         VBox list = panel();
         populateRecipientList(list, network.getValue(), group.getValue());
         group.setOnAction(e -> populateRecipientList(list, network.getValue(), group.getValue()));

@@ -1,48 +1,21 @@
 package dev.chainforge.ui;
 
 import dev.chainforge.data.Repository;
-import java.io.File;
-import java.math.BigDecimal;
-import java.nio.file.Files;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.function.BiConsumer;
-import java.util.function.LongSupplier;
-import javafx.scene.control.Button;
-import javafx.scene.control.ComboBox;
-import javafx.scene.control.ContextMenu;
-import javafx.scene.control.Label;
-import javafx.scene.control.ListCell;
-import javafx.scene.control.MenuItem;
-import javafx.scene.control.SelectionMode;
-import javafx.scene.control.TableCell;
-import javafx.scene.control.TableColumn;
-import javafx.scene.control.TableView;
-import javafx.scene.control.Tooltip;
+import javafx.scene.control.*;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 
-import static dev.chainforge.ui.NetworkSupport.assetLabel;
-import static dev.chainforge.ui.NetworkSupport.explorerTxUrl;
-import static dev.chainforge.ui.NetworkSupport.networkByKey;
-import static dev.chainforge.ui.NetworkSupport.recipientDisplay;
-import static dev.chainforge.ui.ViewSupport.localTime;
-import static dev.chainforge.ui.ViewSupport.metricCard;
-import static dev.chainforge.ui.ViewSupport.metricValue;
-import static dev.chainforge.ui.ViewSupport.muted;
-import static dev.chainforge.ui.ViewSupport.panel;
-import static dev.chainforge.ui.ViewSupport.rootMessage;
-import static dev.chainforge.ui.ViewSupport.safe;
-import static dev.chainforge.ui.ViewSupport.section;
-import static dev.chainforge.ui.ViewSupport.shortHash;
-import static dev.chainforge.ui.ViewSupport.statusStyle;
+import java.io.File;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.function.BiConsumer;
+import java.util.function.LongSupplier;
+
+import static dev.chainforge.ui.NetworkSupport.*;
+import static dev.chainforge.ui.ViewSupport.*;
 
 final class SimulationSummaryView {
     private final MainView app;
@@ -64,7 +37,8 @@ final class SimulationSummaryView {
         reload = null;
     }
 
-    private record SimRow(long id, int n, String label, String address, String amount, String asset, String status, String hash,
+    private record SimRow(long id, int n, String label, String address, String amount, String asset, String status,
+                          String hash,
                           String network, String error) {
     }
 

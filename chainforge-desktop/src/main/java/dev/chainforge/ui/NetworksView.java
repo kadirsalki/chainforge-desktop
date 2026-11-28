@@ -84,7 +84,7 @@ final class NetworksView {
             Separator sep = new Separator();
             HBox actions = new HBox(8);
             Button toggle = new Button(n.enabled() ? "Disable network" : "Enable network");
-            toggle.getStyleClass().add(n.enabled() ? "secondary" : "primary");
+            toggle.getStyleClass().add("secondary");
             toggle.setOnAction(e -> {
                 try {
                     if (!n.enabled() && !n.testnet()) {

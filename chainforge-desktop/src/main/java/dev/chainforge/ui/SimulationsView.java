@@ -7,59 +7,23 @@ import dev.chainforge.data.Repository;
 import dev.chainforge.evm.EvmAdapter;
 import dev.chainforge.security.WalletVault;
 import dev.chainforge.ui.SimulationPreflight.SimulationPlan;
-import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Random;
-import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
-import javafx.scene.control.Button;
-import javafx.scene.control.ButtonBar;
-import javafx.scene.control.ButtonType;
-import javafx.scene.control.CheckBox;
-import javafx.scene.control.ComboBox;
-import javafx.scene.control.Dialog;
-import javafx.scene.control.Label;
-import javafx.scene.control.ListCell;
-import javafx.scene.control.ListView;
-import javafx.scene.control.ProgressBar;
-import javafx.scene.control.SelectionMode;
-import javafx.scene.control.TextField;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
 import javafx.util.Duration;
 
-import static dev.chainforge.ui.NetworkSupport.assetLabel;
-import static dev.chainforge.ui.NetworkSupport.nativeAssetFor;
-import static dev.chainforge.ui.NetworkSupport.networkByKey;
-import static dev.chainforge.ui.NetworkSupport.recipientDisplay;
-import static dev.chainforge.ui.NetworkSupport.shortRecipient;
-import static dev.chainforge.ui.NetworkSupport.walletMatchesNetwork;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+
+import static dev.chainforge.ui.NetworkSupport.*;
 import static dev.chainforge.ui.SimulationPreflight.simulationDestination;
-import static dev.chainforge.ui.ViewSupport.fieldCard;
-import static dev.chainforge.ui.ViewSupport.metricCard;
-import static dev.chainforge.ui.ViewSupport.metricValue;
-import static dev.chainforge.ui.ViewSupport.muted;
-import static dev.chainforge.ui.ViewSupport.pageShell;
-import static dev.chainforge.ui.ViewSupport.panel;
-import static dev.chainforge.ui.ViewSupport.primary;
-import static dev.chainforge.ui.ViewSupport.rootMessage;
-import static dev.chainforge.ui.ViewSupport.safe;
-import static dev.chainforge.ui.ViewSupport.section;
-import static dev.chainforge.ui.ViewSupport.shortHash;
+import static dev.chainforge.ui.ViewSupport.*;
 
 final class SimulationsView {
     private final MainView app;
@@ -102,6 +66,9 @@ final class SimulationsView {
     private ProgressBar simBar;
     private VBox simActivity;
     private Button simStart, simStop;
+    private VBox actionBar;
+    private VBox runActionInfo;
+    private Label prepareActionInfo;
     private final SimulationSummaryView summary;
     private VBox simSideBox;
     private Label simSideTitle, simSideDetail;
@@ -191,7 +158,15 @@ final class SimulationsView {
         if (sim.lines.isEmpty()) simActivity.getChildren().add(muted("Every transfer result will be listed here."));
         else for (String l : sim.lines) simActivity.getChildren().add(muted(l));
         simStart.setDisable(sim.running || simulationLock.isRunning());
-        simStop.setDisable(!sim.running);
+        simStart.setVisible(!sim.running);
+        simStart.setManaged(!sim.running);
+        simStop.setVisible(sim.running);
+        simStop.setManaged(sim.running);
+        simStop.setDisable(stopRequested);
+        runActionInfo.setVisible(sim.running);
+        runActionInfo.setManaged(sim.running);
+        prepareActionInfo.setVisible(!sim.running);
+        prepareActionInfo.setManaged(!sim.running);
         summary.refresh();
     }
 
@@ -313,45 +288,14 @@ final class SimulationsView {
         network.setOnAction(e -> refreshNetwork.run());
         group.setOnAction(e -> refreshRecipients(group, recips));
         refreshNetwork.run();
-        ComboBox<Repository.SimulationTemplate> templates = new ComboBox<>();
-        templates.setPromptText("Select a template");
-        templates.setPrefWidth(200);
-        try {
-            templates.getItems().setAll(Repository.simulationTemplates());
-        } catch (Exception ex) {
-            app.error(rootMessage(ex));
-        }
-        Button saveTemplate = new Button("Save template");
-        Button loadTemplate = new Button("Load");
-        Button deleteTemplate = new Button("Delete template");
-        for (Button button : List.of(saveTemplate, loadTemplate, deleteTemplate)) button.getStyleClass().add("secondary");
-        loadTemplate.disableProperty().bind(templates.valueProperty().isNull());
-        deleteTemplate.disableProperty().bind(templates.valueProperty().isNull());
-        saveTemplate.setOnAction(e -> {
-            try {
-                if (network.getValue() == null || group.getValue() == null || asset.getValue() == null)
-                    throw new IllegalArgumentException("Choose a network, asset and recipient group first.");
-                String name = app.ask("Save template", "Template name:", false).orElse("").trim();
-                if (name.isEmpty()) return;
-                var low = new BigDecimal(min.getText().trim());
-                var high = new BigDecimal(max.getText().trim());
-                boolean bitcoinBatch = isBatch.get();
-                long delayLow = bitcoinBatch ? 0 : minDelayUnit.getValue().parseMillis(minDelay.getText());
-                long delayHigh = bitcoinBatch ? 0 : maxDelayUnit.getValue().parseMillis(maxDelay.getText());
-                if (low.signum() <= 0 || high.compareTo(low) < 0 || delayLow < 0 || delayHigh < delayLow)
-                    throw new IllegalArgumentException("Check the amount and delay ranges before saving.");
-                var template = new Repository.SimulationTemplate(name, network.getValue().key(), asset.getValue(),
-                        group.getValue().id(), min.getText(), max.getText(), minDelay.getText(), minDelayUnit.getValue().name(),
-                        maxDelay.getText(), maxDelayUnit.getValue().name(), bitcoinBatch);
-                Repository.saveSimulationTemplate(template);
-                templates.getItems().setAll(Repository.simulationTemplates());
-                templates.setValue(template);
-            } catch (Exception ex) {
-                app.error(rootMessage(ex));
-            }
-        });
-        loadTemplate.setOnAction(e -> {
-            var template = templates.getValue();
+        MenuItem saveTemplate = new MenuItem("Save current settings…");
+        saveTemplate.getStyleClass().add("action-menu-item");
+        Menu loadMenu = new Menu("Load template"), deleteMenu = new Menu("Delete template");
+        loadMenu.getStyleClass().add("action-menu-item");
+        deleteMenu.getStyleClass().add("action-menu-item");
+        MenuButton templates = new MenuButton("Templates", null, saveTemplate, loadMenu, deleteMenu);
+        templates.getStyleClass().addAll("action-menu", "secondary");
+        Consumer<Repository.SimulationTemplate> loadTemplate = template -> {
             try {
                 var savedNetwork = network.getItems().stream().filter(n -> n.key().equals(template.network())).findFirst()
                         .orElseThrow(() -> new IllegalStateException("Enable the template's network first."));
@@ -376,21 +320,47 @@ final class SimulationsView {
             } catch (Exception ex) {
                 app.error(rootMessage(ex));
             }
-        });
-        deleteTemplate.setOnAction(e -> {
-            var template = templates.getValue();
+        };
+        Consumer<Repository.SimulationTemplate> deleteTemplate = template -> {
             try {
                 if (!app.confirm("Delete template?", "Remove the saved template “" + template.name() + "”?")) return;
                 Repository.deleteSimulationTemplate(template.name());
-                templates.getItems().setAll(Repository.simulationTemplates());
-                templates.setValue(null);
+                app.notifyStatus("Template deleted.");
+            } catch (Exception ex) {
+                app.error(rootMessage(ex));
+            }
+        };
+        Runnable refreshTemplates = () -> refreshTemplateMenu(loadMenu, deleteMenu, loadTemplate, deleteTemplate);
+        templates.setOnShowing(e -> refreshTemplates.run());
+        saveTemplate.setOnAction(e -> {
+            try {
+                if (network.getValue() == null || group.getValue() == null || asset.getValue() == null)
+                    throw new IllegalArgumentException("Choose a network, asset and recipient group first.");
+                String name = app.ask("Save template", "Template name:", false).orElse("").trim();
+                if (name.isEmpty()) return;
+                var low = new BigDecimal(min.getText().trim());
+                var high = new BigDecimal(max.getText().trim());
+                boolean bitcoinBatch = isBatch.get();
+                long delayLow = bitcoinBatch ? 0 : minDelayUnit.getValue().parseMillis(minDelay.getText());
+                long delayHigh = bitcoinBatch ? 0 : maxDelayUnit.getValue().parseMillis(maxDelay.getText());
+                if (low.signum() <= 0 || high.compareTo(low) < 0 || delayLow < 0 || delayHigh < delayLow)
+                    throw new IllegalArgumentException("Check the amount and delay ranges before saving.");
+                var template = new Repository.SimulationTemplate(name, network.getValue().key(), asset.getValue(),
+                        group.getValue().id(), min.getText(), max.getText(), minDelay.getText(), minDelayUnit.getValue().name(),
+                        maxDelay.getText(), maxDelayUnit.getValue().name(), bitcoinBatch);
+                Repository.saveSimulationTemplate(template);
+                refreshTemplates.run();
+                app.notifyStatus("Template saved.");
             } catch (Exception ex) {
                 app.error(rootMessage(ex));
             }
         });
         VBox config = panel();
-        FlowPane templateActions = new FlowPane(8, 8, templates, loadTemplate, saveTemplate, deleteTemplate);
-        config.getChildren().addAll(section("1 · PREPARE SIMULATION"), templateActions);
+        Region templateSpacer = new Region();
+        HBox.setHgrow(templateSpacer, Priority.ALWAYS);
+        HBox configHeader = new HBox(10, section("1 · PREPARE SIMULATION"), templateSpacer, templates);
+        configHeader.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        config.getChildren().add(configHeader);
         GridPane configGrid = new GridPane();
         configGrid.setHgap(12);
         configGrid.setVgap(10);
@@ -447,13 +417,13 @@ final class SimulationsView {
         bar.setMaxWidth(Double.MAX_VALUE);
         bar.getStyleClass().add("monitor-progress");
         VBox activity = new VBox(7);
-        monitor.getChildren().addAll(section("3 · EXECUTION"), cards, progress, bar, activity);
+        monitor.getChildren().addAll(section("3 · EXECUTION"), cards, activity);
         Button start = primary("Review simulation", () -> reviewSimulation(
                 wallet.getValue(), network.getValue(), group.getValue(), min.getText(), max.getText(),
                 minDelay.getText(), minDelayUnit.getValue(), maxDelay.getText(), maxDelayUnit.getValue(),
                 asset.getValue(), isBatch.get(), new ArrayList<>(recips.getSelectionModel().getSelectedItems())));
         Button stop = new Button("■ Stop after current transfer");
-        stop.getStyleClass().add("secondary");
+        stop.getStyleClass().addAll("secondary", "stop-simulation");
         stop.setOnAction(e -> {
             stopRequested = true;
             sim.progress = "Stop requested — current transfer will finish.";
@@ -471,15 +441,55 @@ final class SimulationsView {
         simActivity = activity;
         simStart = start;
         simStop = stop;
+        prepareActionInfo = muted("");
+        prepareActionInfo.setWrapText(true);
+        prepareActionInfo.textProperty().bind(javafx.beans.binding.Bindings.createStringBinding(() -> {
+            int selected = recips.getSelectionModel().getSelectedItems().size();
+            String networkName = network.getValue() == null ? "Select a network" : network.getValue().name();
+            return selected + " selected · " + networkName + " · " + safe(asset.getValue() == null ? null : assetLabel(asset.getValue()));
+        }, recips.getSelectionModel().getSelectedItems(), network.valueProperty(), asset.valueProperty()));
+        progress.setWrapText(true);
+        runActionInfo = new VBox(5, progress, bar);
+        VBox info = new VBox(prepareActionInfo, runActionInfo);
+        HBox.setHgrow(info, Priority.ALWAYS);
+        HBox actions = new HBox(12, info, start, stop);
+        actions.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        actionBar = new VBox(actions);
+        actionBar.getStyleClass().add("simulation-actionbar");
         applySimState();
-        HBox controls = new HBox(10, start, stop);
         VBox summaryPanel = summary.build();
         // Statuses (e.g. Bitcoin PENDING -> CONFIRMED) only change on-chain; re-check them while this page is open.
         simStatusTimer = new Timeline(new KeyFrame(Duration.seconds(20), e -> app.pollPendingTransactions()));
         simStatusTimer.setCycleCount(Timeline.INDEFINITE);
         simStatusTimer.play();
-        v.getChildren().addAll(setupCards, controls, monitor, summaryPanel, muted("EVM: native ETH + tracked ERC-20 tokens. Solana: native SOL. XRP: native XRP (a new recipient account needs at least the 1 XRP base reserve, otherwise the payment fails and the fee is still charged). Bitcoin: native BTC (back-to-back transfers chain unconfirmed change; keep batches small). Only contracts verified and saved in Wallets appear in this asset selector. Mainnet networks spend real funds and are disabled until you enable them in Networks."));
+        v.getChildren().addAll(setupCards, monitor, summaryPanel, muted("EVM: native ETH + tracked ERC-20 tokens. Solana: native SOL. XRP: native XRP (a new recipient account needs at least the 1 XRP base reserve, otherwise the payment fails and the fee is still charged). Bitcoin: native BTC (back-to-back transfers chain unconfirmed change; keep batches small). Only contracts verified and saved in Wallets appear in this asset selector. Mainnet networks spend real funds and are disabled until you enable them in Networks."));
         return v;
+    }
+
+    VBox actionBar() {
+        return actionBar;
+    }
+
+    private void refreshTemplateMenu(Menu load, Menu delete, Consumer<Repository.SimulationTemplate> onLoad,
+                                     Consumer<Repository.SimulationTemplate> onDelete) {
+        try {
+            load.getItems().clear();
+            delete.getItems().clear();
+            for (var template : Repository.simulationTemplates()) {
+                MenuItem loadItem = new MenuItem(template.name());
+                loadItem.getStyleClass().add("action-menu-item");
+                loadItem.setOnAction(e -> onLoad.accept(template));
+                MenuItem deleteItem = new MenuItem(template.name());
+                deleteItem.getStyleClass().add("action-menu-item");
+                deleteItem.setOnAction(e -> onDelete.accept(template));
+                load.getItems().add(loadItem);
+                delete.getItems().add(deleteItem);
+            }
+            load.setDisable(load.getItems().isEmpty());
+            delete.setDisable(delete.getItems().isEmpty());
+        } catch (Exception e) {
+            app.error(rootMessage(e));
+        }
     }
 
     private void reviewRetries(Repository.SimJob job, Set<Long> ids) {
@@ -611,9 +621,9 @@ final class SimulationsView {
                 + "\nAsset balance: " + formatAmount(plan.assetBalance())
                 + " · Fee balance: " + formatAmount(plan.nativeBalance()) + " " + nativeAsset
                 + "\n" + fee + (plan.bitcoinBatch()
-                        ? "\nBitcoin Batch: one transaction with " + plan.transfers().size() + " recipient output(s)"
-                        : (plan.adapter() instanceof BitcoinAdapter ? "\nBitcoin Single: one transaction per recipient" : "")
-                          + "\nDelay: " + plan.minDelay() + "–" + plan.maxDelay() + " ms"));
+                ? "\nBitcoin Batch: one transaction with " + plan.transfers().size() + " recipient output(s)"
+                : (plan.adapter() instanceof BitcoinAdapter ? "\nBitcoin Single: one transaction per recipient" : "")
+                + "\nDelay: " + plan.minDelay() + "–" + plan.maxDelay() + " ms"));
         details.setWrapText(true);
         String warning = "Network fees can change before submission.";
         if (plan.adapter() instanceof BitcoinAdapter && !plan.bitcoinBatch() && plan.transfers().size() > 25)
@@ -719,7 +729,8 @@ final class SimulationsView {
                     } catch (Exception e) {
                         result = new ChainAdapter.TransferResult(null, "UNKNOWN", null, rootMessage(e));
                     }
-                    if (plan.bitcoinBatch()) Repository.recordBitcoinBatch(job, count, result.hash(), result.fee(), result.status(), result.error());
+                    if (plan.bitcoinBatch())
+                        Repository.recordBitcoinBatch(job, count, result.hash(), result.fee(), result.status(), result.error());
                     else Repository.updateTx(row.id(), result.hash(), result.fee(), result.status(), result.error());
                     processed += count;
                     String status = result.status().toUpperCase(Locale.ROOT);
@@ -799,7 +810,8 @@ final class SimulationsView {
 
     private String awaitPilotConfirmation(ChainAdapter adapter, long id, ChainAdapter.TransferResult result) throws Exception {
         String status = result.status().toUpperCase(Locale.ROOT);
-        if (result.hash() == null || result.hash().isBlank() || !Set.of("PENDING", "SUBMITTED").contains(status)) return status;
+        if (result.hash() == null || result.hash().isBlank() || !Set.of("PENDING", "SUBMITTED").contains(status))
+            return status;
         Platform.runLater(() -> {
             sim.progress = "Waiting for pilot confirmation · " + result.hash();
             applySimState();

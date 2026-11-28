@@ -1,5 +1,7 @@
 package dev.chainforge.evm;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.chainforge.core.ChainAdapter;
 import org.web3j.abi.FunctionEncoder;
 import org.web3j.abi.FunctionReturnDecoder;
@@ -27,9 +29,6 @@ import org.web3j.utils.Numeric;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -37,12 +36,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
@@ -58,7 +52,9 @@ public final class EvmAdapter implements ChainAdapter {
     private final String networkKey;
     private final String rpc;
     private final long chainId;
-    /** Etherscan-compatible account-history API (JSON-RPC cannot list the transfers received by an address). */
+    /**
+     * Etherscan-compatible account-history API (JSON-RPC cannot list the transfers received by an address).
+     */
     private volatile String indexer;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -166,7 +162,8 @@ public final class EvmAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset) {
-        return transfer(privateKey, to, amount, asset, ignored -> {});
+        return transfer(privateKey, to, amount, asset, ignored -> {
+        });
     }
 
     @Override
@@ -216,7 +213,7 @@ public final class EvmAdapter implements ChainAdapter {
                 BigInteger units = target.amount().movePointRight(decimals).toBigIntegerExact();
                 Transaction probe = token
                         ? Transaction.createFunctionCallTransaction(sender, null, gasPrice, null,
-                                tokenContract(asset), BigInteger.ZERO, tokenTransferData(target.address(), units))
+                        tokenContract(asset), BigInteger.ZERO, tokenTransferData(target.address(), units))
                         : Transaction.createEtherTransaction(sender, null, gasPrice, null, target.address(), units);
                 try {
                     total = total.add(estimatedGasLimit(w, probe, !token, "Transfer"));
@@ -230,7 +227,8 @@ public final class EvmAdapter implements ChainAdapter {
 
     private static String tokenTransferData(String recipient, BigInteger units) {
         Function function = new Function("transfer", List.of(new Address(recipient), new Uint256(units)),
-                List.of(new TypeReference<org.web3j.abi.datatypes.Bool>() {}));
+                List.of(new TypeReference<org.web3j.abi.datatypes.Bool>() {
+                }));
         return FunctionEncoder.encode(function);
     }
 
@@ -330,7 +328,9 @@ public final class EvmAdapter implements ChainAdapter {
         return new TransferResult(hash, "PENDING", "receipt not observed within 90 seconds");
     }
 
-    /** Best-effort explanation for a mined-but-failed transaction. */
+    /**
+     * Best-effort explanation for a mined-but-failed transaction.
+     */
     private static String failureReason(BigInteger gasUsed, BigInteger gasLimit) {
         if (gasUsed != null && gasLimit != null && gasUsed.compareTo(gasLimit) >= 0)
             return "Out of gas: the transaction used its whole gas limit (" + gasLimit + "). The recipient probably runs code on receipt and needs more gas than this limit.";
@@ -379,7 +379,8 @@ public final class EvmAdapter implements ChainAdapter {
         JsonNode result = root.path("result");
         if (result.isArray()) return result;
         String msg = root.path("message").asText("");
-        if ("0".equals(root.path("status").asText()) && (msg + " " + result.asText()).toLowerCase(Locale.ROOT).contains("no transactions")) return JSON.createArrayNode();
+        if ("0".equals(root.path("status").asText()) && (msg + " " + result.asText()).toLowerCase(Locale.ROOT).contains("no transactions"))
+            return JSON.createArrayNode();
         throw new IllegalStateException("History API: " + msg + " " + (result.isTextual() ? result.asText() : ""));
     }
 
@@ -389,11 +390,13 @@ public final class EvmAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<List<IncomingTx>> fetchIncoming(String address, Set<String> knownHashes) {
-        return fetchIncoming(address, List.of(), failure -> { throw failure; });
+        return fetchIncoming(address, List.of(), failure -> {
+            throw failure;
+        });
     }
 
     public CompletableFuture<List<IncomingTx>> fetchIncoming(String address, List<TokenInfo> trackedTokens,
-                                                              Consumer<IllegalStateException> onSourceFailure) {
+                                                             Consumer<IllegalStateException> onSourceFailure) {
         if (indexer == null || indexer.isBlank())
             return CompletableFuture.failedFuture(new IllegalStateException("No history API configured for " + networkKey));
         return CompletableFuture.supplyAsync(() -> {
@@ -472,7 +475,8 @@ public final class EvmAdapter implements ChainAdapter {
     }
 
     public List<IncomingTx> lookupIncoming(String hash, List<String> wallets, List<TokenInfo> tokens) throws Exception {
-        if (!hash.matches("(?i)0x[0-9a-f]{64}")) throw new IllegalArgumentException("Enter a valid EVM transaction hash.");
+        if (!hash.matches("(?i)0x[0-9a-f]{64}"))
+            throw new IllegalArgumentException("Enter a valid EVM transaction hash.");
         Map<String, String> recipients = new HashMap<>();
         for (String address : wallets) recipients.put(address.toLowerCase(Locale.ROOT), address);
         Map<String, TokenInfo> contracts = new HashMap<>();

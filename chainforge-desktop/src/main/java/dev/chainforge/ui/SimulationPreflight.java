@@ -6,21 +6,13 @@ import dev.chainforge.data.Repository;
 import dev.chainforge.evm.EvmAdapter;
 import dev.chainforge.solana.SolanaAdapter;
 import dev.chainforge.xrp.XrpAdapter;
+
 import java.math.BigDecimal;
 import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Function;
 
-import static dev.chainforge.ui.NetworkSupport.assetLabel;
-import static dev.chainforge.ui.NetworkSupport.nativeAssetFor;
-import static dev.chainforge.ui.NetworkSupport.networkByKey;
-import static dev.chainforge.ui.NetworkSupport.recipientDisplay;
-import static dev.chainforge.ui.NetworkSupport.storedRecipient;
-import static dev.chainforge.ui.NetworkSupport.walletMatchesNetwork;
+import static dev.chainforge.ui.NetworkSupport.*;
 
 final class SimulationPreflight {
     private final Function<Repository.Network, ChainAdapter> adapterFor;
@@ -30,9 +22,9 @@ final class SimulationPreflight {
     }
 
     record SimulationPlan(Repository.Wallet wallet, Repository.Network network, ChainAdapter adapter,
-                                  String asset, List<Repository.PlannedTransfer> transfers, long minDelay,
-                                  long maxDelay, boolean bitcoinBatch,
-                                  BigDecimal total, BigDecimal assetBalance, BigDecimal nativeBalance, BigDecimal fee) {
+                          String asset, List<Repository.PlannedTransfer> transfers, long minDelay,
+                          long maxDelay, boolean bitcoinBatch,
+                          BigDecimal total, BigDecimal assetBalance, BigDecimal nativeBalance, BigDecimal fee) {
     }
 
     SimulationPlan prepare(Repository.Wallet wallet, Repository.Network network, String asset,

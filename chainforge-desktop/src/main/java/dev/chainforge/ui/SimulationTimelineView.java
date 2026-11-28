@@ -4,20 +4,8 @@ import dev.chainforge.data.Repository;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.geometry.Pos;
-import javafx.scene.control.Button;
-import javafx.scene.control.ButtonType;
-import javafx.scene.control.Dialog;
-import javafx.scene.control.Hyperlink;
-import javafx.scene.control.Label;
-import javafx.scene.control.ListView;
-import javafx.scene.control.ScrollPane;
-import javafx.scene.control.Tooltip;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Pane;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
 import javafx.scene.shape.Line;
 import javafx.scene.shape.Polyline;
 
@@ -262,7 +250,8 @@ final class SimulationTimelineView {
             explorer.setOnAction(e -> app.openExplorer(explorerTxUrl(tx.network(), hash)));
             details.getChildren().addAll(hashLabel, new HBox(8, copy, explorer));
         }
-        for (Event event : lane.events()) details.getChildren().add(muted(event.stage().label + " · " + TIME.format(event.time())));
+        for (Event event : lane.events())
+            details.getChildren().add(muted(event.stage().label + " · " + TIME.format(event.time())));
         if (tx.fee() != null) details.getChildren().add(muted("Network fee · " + tx.fee()));
         if (tx.error() != null && !tx.error().isBlank()) {
             Label reason = muted(tx.error());

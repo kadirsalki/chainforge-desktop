@@ -1,12 +1,12 @@
 package dev.chainforge.xrp;
 
+import com.google.common.primitives.UnsignedInteger;
 import org.xrpl.xrpl4j.codec.addresses.AddressCodec;
 import org.xrpl.xrpl4j.codec.addresses.Decoded;
 import org.xrpl.xrpl4j.codec.addresses.SeedCodec;
 import org.xrpl.xrpl4j.crypto.keys.Base58EncodedSecret;
 import org.xrpl.xrpl4j.crypto.keys.KeyPair;
 import org.xrpl.xrpl4j.crypto.keys.Seed;
-import com.google.common.primitives.UnsignedInteger;
 import org.xrpl.xrpl4j.model.transactions.Address;
 import org.xrpl.xrpl4j.model.transactions.XAddress;
 
@@ -19,7 +19,9 @@ public final class XrpKeys {
     public record Generated(String seed, String address) {
     }
 
-    /** A payment destination: a classic address plus an optional destination tag (null = no tag). */
+    /**
+     * A payment destination: a classic address plus an optional destination tag (null = no tag).
+     */
     public record Destination(String classic, Long tag) {
     }
 
@@ -28,7 +30,9 @@ public final class XrpKeys {
     private XrpKeys() {
     }
 
-    /** New random wallet using Ed25519 (the current XRPL default). */
+    /**
+     * New random wallet using Ed25519 (the current XRPL default).
+     */
     public static Generated generate() {
         Seed seed = Seed.ed25519Seed();
         try {
@@ -51,7 +55,9 @@ public final class XrpKeys {
         return SeedCodec.getInstance().encodeSeed(d.bytes(), d.type().orElseThrow(() -> new IllegalStateException("Unknown seed key type")));
     }
 
-    /** Parses a family seed (secp256k1 or ed25519) into a key pair. */
+    /**
+     * Parses a family seed (secp256k1 or ed25519) into a key pair.
+     */
     public static KeyPair keyPair(String seedString) {
         if (seedString == null || seedString.isBlank()) throw new IllegalArgumentException("XRP seed is empty.");
         try {
@@ -74,7 +80,9 @@ public final class XrpKeys {
         return address(keyPair(seedString));
     }
 
-    /** Classic r-addresses only. X-addresses (which embed a destination tag) are rejected. */
+    /**
+     * Classic r-addresses only. X-addresses (which embed a destination tag) are rejected.
+     */
     public static void validateAddress(String address) {
         if (address == null || address.isBlank()) throw new IllegalArgumentException("XRP address is empty.");
         String a = address.trim();
@@ -86,7 +94,8 @@ public final class XrpKeys {
         } catch (RuntimeException e) {
             ok = false;
         }
-        if (!ok) throw new IllegalArgumentException("Invalid XRP classic address. Expected a base58 address starting with 'r'.");
+        if (!ok)
+            throw new IllegalArgumentException("Invalid XRP classic address. Expected a base58 address starting with 'r'.");
     }
 
     private static boolean looksLikeXAddress(String a) {
@@ -97,7 +106,9 @@ public final class XrpKeys {
         return a != null && looksLikeXAddress(a.trim());
     }
 
-    /** Parses a recipient: either a classic r-address (no tag) or an X-address (address + destination tag in one string). */
+    /**
+     * Parses a recipient: either a classic r-address (no tag) or an X-address (address + destination tag in one string).
+     */
     public static Destination parseDestination(String input) {
         if (input == null || input.isBlank()) throw new IllegalArgumentException("XRP address is empty.");
         String a = input.trim();
@@ -127,7 +138,8 @@ public final class XrpKeys {
 
     public static long parseTag(String tag) {
         String t = tag == null ? "" : tag.trim();
-        if (!t.matches("\\d{1,10}")) throw new IllegalArgumentException("Destination tag must be a whole number between 0 and " + MAX_TAG + ".");
+        if (!t.matches("\\d{1,10}"))
+            throw new IllegalArgumentException("Destination tag must be a whole number between 0 and " + MAX_TAG + ".");
         long v = Long.parseLong(t);
         if (v > MAX_TAG) throw new IllegalArgumentException("Destination tag must be between 0 and " + MAX_TAG + ".");
         return v;
@@ -140,7 +152,8 @@ public final class XrpKeys {
     public static String encode(String classic, Long tag, boolean testnet) {
         validateAddress(classic);
         if (tag == null) return classic.trim();
-        if (tag < 0 || tag > MAX_TAG) throw new IllegalArgumentException("Destination tag must be between 0 and " + MAX_TAG + ".");
+        if (tag < 0 || tag > MAX_TAG)
+            throw new IllegalArgumentException("Destination tag must be between 0 and " + MAX_TAG + ".");
         return AddressCodec.getInstance().classicAddressToXAddress(Address.of(classic.trim()), UnsignedInteger.valueOf(tag), testnet).value();
     }
 
@@ -160,7 +173,9 @@ public final class XrpKeys {
         return d.classic();
     }
 
-    /** Human readable form: "rXXXX · tag 12345", or the plain address when there is no tag. */
+    /**
+     * Human readable form: "rXXXX · tag 12345", or the plain address when there is no tag.
+     */
     public static String display(String stored) {
         try {
             Destination d = parseDestination(stored);

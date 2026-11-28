@@ -38,13 +38,13 @@ final class WalletsView {
                 walletMenuItem("Solana", this::createSolanaWallet),
                 walletMenuItem("Bitcoin", this::createBitcoinWallet),
                 walletMenuItem("XRP", this::createXrpWallet));
-        create.getStyleClass().addAll("wallet-menu", "primary");
+        create.getStyleClass().addAll("action-menu", "primary");
         MenuButton importKey = new MenuButton("Import wallet", null,
                 walletMenuItem("EVM private key", this::importWallet),
                 walletMenuItem("Solana private key", this::importSolanaWallet),
                 walletMenuItem("Bitcoin private key", this::importBitcoinWallet),
                 walletMenuItem("XRP seed", this::importXrpWallet));
-        importKey.getStyleClass().addAll("wallet-menu", "secondary");
+        importKey.getStyleClass().addAll("action-menu", "secondary");
         Button addToken = new Button("Add EVM token");
         addToken.getStyleClass().add("secondary");
         addToken.setOnAction(e -> addTrackedToken());
@@ -152,9 +152,7 @@ final class WalletsView {
                     loaders.forEach(Runnable::run);
                     app.notifyStatus("Refreshing balance: " + w.name());
                 });
-                Button unlock = new Button("Unlock wallet");
-                unlock.getStyleClass().add("secondary");
-                unlock.setOnAction(e -> unlockWallet(w));
+                MenuItem unlock = walletMenuItem("Unlock wallet", () -> unlockWallet(w));
                 Button copy = new Button("Copy address");
                 copy.getStyleClass().add("secondary");
                 copy.setOnAction(e -> {
@@ -163,9 +161,7 @@ final class WalletsView {
                     javafx.scene.input.Clipboard.getSystemClipboard().setContent(cc);
                     app.notifyStatus("Address copied.");
                 });
-                Button del = new Button("Delete wallet");
-                del.getStyleClass().addAll("secondary", "wallet-delete");
-                del.setOnAction(e -> {
+                MenuItem del = walletMenuItem("Delete wallet…", () -> {
                     if (app.confirm("Delete wallet?", "Encrypted key data will be removed from this local database.")) {
                         try {
                             Repository.deleteWallet(w.id());
@@ -176,10 +172,15 @@ final class WalletsView {
                         }
                     }
                 });
-                FlowPane walletActions = new FlowPane(8, 8, unlock, copy, refreshBalance);
+                del.getStyleClass().add("destructive-menu-item");
+                MenuButton more = new MenuButton("⋯", null, unlock, new SeparatorMenuItem(), del);
+                more.setAccessibleText("More actions for " + w.name());
+                more.setTooltip(new Tooltip("More wallet actions"));
+                more.getStyleClass().addAll("action-menu", "secondary", "wallet-more");
+                FlowPane walletActions = new FlowPane(8, 8, copy, refreshBalance);
                 walletActions.setAlignment(Pos.CENTER_LEFT);
                 HBox.setHgrow(walletActions, Priority.ALWAYS);
-                HBox controls = new HBox(12, walletActions, del);
+                HBox controls = new HBox(12, walletActions, more);
                 controls.setAlignment(Pos.CENTER_RIGHT);
                 card.getChildren().addAll(head, balances, controls);
                 cards.getChildren().add(card);
@@ -193,7 +194,7 @@ final class WalletsView {
 
     private static MenuItem walletMenuItem(String text, Runnable action) {
         MenuItem item = new MenuItem(text);
-        item.getStyleClass().add("wallet-menu-item");
+        item.getStyleClass().add("action-menu-item");
         item.setOnAction(e -> action.run());
         return item;
     }

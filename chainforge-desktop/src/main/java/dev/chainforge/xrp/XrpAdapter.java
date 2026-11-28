@@ -20,12 +20,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
@@ -36,9 +31,13 @@ import java.util.function.Consumer;
  */
 public final class XrpAdapter implements ChainAdapter {
     private static final BigDecimal DROPS_PER_XRP = BigDecimal.valueOf(1_000_000L);
-    /** Never pay more than 0.01 XRP in fees, even if the open-ledger fee spikes. */
+    /**
+     * Never pay more than 0.01 XRP in fees, even if the open-ledger fee spikes.
+     */
     private static final long MAX_FEE_DROPS = 10_000;
-    /** The transaction can only be validated within this many ledgers (~4 s each), then it is dead for good. */
+    /**
+     * The transaction can only be validated within this many ledgers (~4 s each), then it is dead for good.
+     */
     private static final int LEDGER_WINDOW = 20;
     private static final long CONFIRM_TIMEOUT_MS = 45_000;
 
@@ -78,7 +77,9 @@ public final class XrpAdapter implements ChainAdapter {
             throw new IllegalArgumentException("Only native XRP is enabled. Issued currencies (trust lines) are not supported.");
     }
 
-    /** Calls a rippled JSON-RPC method and returns its "result" node. The caller inspects result.status / result.error. */
+    /**
+     * Calls a rippled JSON-RPC method and returns its "result" node. The caller inspects result.status / result.error.
+     */
     private JsonNode call(String method, ObjectNode params) throws Exception {
         ObjectNode body = JSON.createObjectNode();
         body.put("method", method);
@@ -102,7 +103,9 @@ public final class XrpAdapter implements ChainAdapter {
         return JSON.createObjectNode();
     }
 
-    /** Returns the account_data node, or null if the account does not exist (never funded). */
+    /**
+     * Returns the account_data node, or null if the account does not exist (never funded).
+     */
     private JsonNode accountData(String address) throws Exception {
         JsonNode r = call("account_info", obj().put("account", address).put("ledger_index", "current"));
         if ("success".equals(r.path("status").asText())) return r.path("account_data");
@@ -147,13 +150,17 @@ public final class XrpAdapter implements ChainAdapter {
         return fee.movePointLeft(6);
     }
 
-    /** Reserve (in drops) the account must keep: base reserve + owner reserve per owned object. */
+    /**
+     * Reserve (in drops) the account must keep: base reserve + owner reserve per owned object.
+     */
     private BigDecimal reserveDrops(JsonNode acct) {
         BigDecimal base = BigDecimal.valueOf(1_000_000L), inc = BigDecimal.valueOf(200_000L);
         try {
             JsonNode v = call("server_info", null).path("info").path("validated_ledger");
-            if (v.hasNonNull("reserve_base_xrp")) base = new BigDecimal(v.get("reserve_base_xrp").asText()).multiply(DROPS_PER_XRP);
-            if (v.hasNonNull("reserve_inc_xrp")) inc = new BigDecimal(v.get("reserve_inc_xrp").asText()).multiply(DROPS_PER_XRP);
+            if (v.hasNonNull("reserve_base_xrp"))
+                base = new BigDecimal(v.get("reserve_base_xrp").asText()).multiply(DROPS_PER_XRP);
+            if (v.hasNonNull("reserve_inc_xrp"))
+                inc = new BigDecimal(v.get("reserve_inc_xrp").asText()).multiply(DROPS_PER_XRP);
         } catch (Exception ignored) {
             // fall back to the current network defaults (1 XRP + 0.2 XRP per object)
         }
@@ -162,7 +169,8 @@ public final class XrpAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<TransferResult> transfer(String seed, String to, BigDecimal amount, String asset) {
-        return transfer(seed, to, amount, asset, ignored -> {});
+        return transfer(seed, to, amount, asset, ignored -> {
+        });
     }
 
     @Override
@@ -176,7 +184,8 @@ public final class XrpAdapter implements ChainAdapter {
                 XrpKeys.Destination dest = XrpKeys.parseDestination(to); // classic address or X-address (address + destination tag)
                 KeyPair keys = XrpKeys.keyPair(seed);
                 String from = XrpKeys.address(keys);
-                if (from.equals(dest.classic())) throw new IllegalArgumentException("Sender and recipient are the same account.");
+                if (from.equals(dest.classic()))
+                    throw new IllegalArgumentException("Sender and recipient are the same account.");
 
                 JsonNode acct = accountData(from);
                 if (acct == null)
@@ -280,7 +289,8 @@ public final class XrpAdapter implements ChainAdapter {
                 XrpKeys.validateAddress(address);
                 JsonNode r = call("account_tx", obj().put("account", address).put("ledger_index_min", -1).put("ledger_index_max", -1).put("limit", 50).put("forward", false));
                 if ("actNotFound".equals(r.path("error").asText())) return List.<IncomingTx>of(); // never funded
-                if (!"success".equals(r.path("status").asText())) throw new IllegalStateException("XRPL account_tx failed: " + errorOf(r));
+                if (!"success".equals(r.path("status").asText()))
+                    throw new IllegalStateException("XRPL account_tx failed: " + errorOf(r));
                 List<IncomingTx> out = new ArrayList<>();
                 for (JsonNode e : r.path("transactions")) {
                     JsonNode tx = e.has("tx_json") ? e.path("tx_json") : e.path("tx");
@@ -295,7 +305,8 @@ public final class XrpAdapter implements ChainAdapter {
                     String amount = drops(new BigDecimal(delivered.asText()));
                     // Keep the destination tag visible: store our address in X-address form when a tag was used.
                     String to = address;
-                    if (tx.hasNonNull("DestinationTag")) to = XrpKeys.encode(address, tx.path("DestinationTag").asLong(), testnet);
+                    if (tx.hasNonNull("DestinationTag"))
+                        to = XrpKeys.encode(address, tx.path("DestinationTag").asLong(), testnet);
                     long rippleTime = tx.path("date").asLong(e.path("date").asLong(0));
                     String ts = rippleTime > 0 ? ChainAdapter.utc(rippleTime + 946_684_800L) : null;
                     out.add(new IncomingTx(hash, tx.path("Account").asText(), to, amount, "XRP", e.path("validated").asBoolean(true) ? "CONFIRMED" : "PENDING", null, ts));

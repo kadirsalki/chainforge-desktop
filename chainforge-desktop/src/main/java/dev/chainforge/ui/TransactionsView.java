@@ -1,55 +1,27 @@
 package dev.chainforge.ui;
 
 import dev.chainforge.data.Repository;
-import java.io.File;
-import java.nio.file.Files;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicBoolean;
 import javafx.animation.KeyFrame;
+import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
-import javafx.scene.control.Button;
-import javafx.scene.control.ButtonBar;
-import javafx.scene.control.ButtonType;
-import javafx.scene.control.ComboBox;
-import javafx.scene.control.Control;
-import javafx.scene.control.DatePicker;
-import javafx.scene.control.Dialog;
-import javafx.scene.control.Hyperlink;
-import javafx.scene.control.Label;
-import javafx.scene.control.ListCell;
-import javafx.scene.control.TextField;
-import javafx.scene.control.ToggleButton;
-import javafx.scene.control.ToggleGroup;
-import javafx.scene.control.Tooltip;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static dev.chainforge.ui.NetworkSupport.networkByKey;
 import static dev.chainforge.ui.NetworkSupport.recipientDisplay;
 import static dev.chainforge.ui.TransactionRowsView.networkNameOrKey;
 import static dev.chainforge.ui.TransactionRowsView.txAssetLabel;
-import static dev.chainforge.ui.ViewSupport.csv;
-import static dev.chainforge.ui.ViewSupport.fieldCard;
-import static dev.chainforge.ui.ViewSupport.muted;
-import static dev.chainforge.ui.ViewSupport.pageShell;
-import static dev.chainforge.ui.ViewSupport.panel;
-import static dev.chainforge.ui.ViewSupport.primary;
-import static dev.chainforge.ui.ViewSupport.rootMessage;
-import static dev.chainforge.ui.ViewSupport.safe;
-import static dev.chainforge.ui.ViewSupport.section;
+import static dev.chainforge.ui.ViewSupport.*;
 
 final class TransactionsView {
     private final MainView app;
@@ -63,15 +35,23 @@ final class TransactionsView {
     }
 
     private Timeline transactionPolling;
+    private PauseTransition searchDebounce;
     private final AtomicBoolean txPollInFlight = new AtomicBoolean(false);
     private VBox transactionList;
+    private VBox transactionDetails;
+    private TableView<Repository.Tx> transactionTable;
+    private Long selectedTransactionId;
+    private TransactionRowsView.Sort tableSort;
+    private boolean filtersExpanded;
+    private Set<TransactionHistory.IncomingKey> lastIncoming = Set.of();
+    private Runnable resetFilters;
     private boolean txTableView;
     private String txFilter = "ALL"; // ALL | IN | OUT
     // Transactions page search / filters (kept while you move between pages). null = no restriction.
     private String txSearch = "";
     private String txNetworkFilter, txAssetFilter, txStatusFilter;
     private java.time.LocalDate txFrom, txTo;
-    private Runnable txFilterOptionsRefresh;
+    private java.util.function.BiConsumer<List<Repository.Tx>, Map<String, String>> refreshFilterOptions;
     private static final int TX_RENDER_LIMIT = 200;
     private final AtomicBoolean incomingSyncInFlight = new AtomicBoolean(false);
     private Timeline incomingSyncTimer;
@@ -136,7 +116,15 @@ final class TransactionsView {
         historyHeader.setAlignment(Pos.CENTER_LEFT);
         VBox historyPanel = panel();
         transactionList = new VBox(12);
-        historyPanel.getChildren().addAll(historyHeader, transactionList);
+        transactionList.setMinWidth(0);
+        HBox.setHgrow(transactionList, Priority.ALWAYS);
+        transactionDetails = new VBox();
+        transactionDetails.setMaxWidth(315);
+        transactionDetails.setVisible(false);
+        transactionDetails.setManaged(false);
+        HBox historyBody = new HBox(14, transactionList, transactionDetails);
+        historyBody.setAlignment(Pos.TOP_LEFT);
+        historyPanel.getChildren().addAll(historyHeader, historyBody);
         renderTransactionList(transactionList);
         v.getChildren().addAll(toolbar, statusLabels, filterPanel, historyPanel);
         if (transactionPolling != null) transactionPolling.stop();
@@ -212,7 +200,9 @@ final class TransactionsView {
         TextField search = new TextField(txSearch);
         search.setPromptText("Search hash, address, amount, asset, error…");
         search.setPrefWidth(290);
-        javafx.animation.PauseTransition debounce = new javafx.animation.PauseTransition(Duration.millis(250));
+        if (searchDebounce != null) searchDebounce.stop();
+        PauseTransition debounce = new PauseTransition(Duration.millis(250));
+        searchDebounce = debounce;
         debounce.setOnFinished(e -> renderTransactionList(transactionList));
         search.textProperty().addListener((o, a, b) -> {
             txSearch = b == null ? "" : b;
@@ -240,11 +230,9 @@ final class TransactionsView {
         status.setValue(txStatusFilter == null ? "ALL" : txStatusFilter);
 
         boolean[] updating = {false};
-        txFilterOptionsRefresh = () -> {
+        refreshFilterOptions = (all, symbols) -> {
+            updating[0] = true;
             try {
-                var all = Repository.transactions();
-                var symbols = tokenSymbolsFor(all);
-                updating[0] = true;
                 List<String> nets = new ArrayList<>(List.of("ALL"));
                 all.stream().map(Repository.Tx::network).distinct().sorted(Comparator.comparing(TransactionRowsView::networkNameOrKey)).forEach(nets::add);
                 List<String> assets = new ArrayList<>(List.of("ALL"));
@@ -255,70 +243,103 @@ final class TransactionsView {
                 asset.getItems().setAll(assets);
                 network.setValue(txNetworkFilter == null ? "ALL" : txNetworkFilter);
                 asset.setValue(txAssetFilter == null ? "ALL" : txAssetFilter);
-            } catch (Exception ignored) {
             } finally {
                 updating[0] = false;
             }
         };
-        txFilterOptionsRefresh.run();
-        network.setOnAction(e -> {
-            if (updating[0]) return;
-            txNetworkFilter = "ALL".equals(network.getValue()) ? null : network.getValue();
-            renderTransactionList(transactionList);
-        });
-        asset.setOnAction(e -> {
-            if (updating[0]) return;
-            txAssetFilter = "ALL".equals(asset.getValue()) ? null : asset.getValue();
-            renderTransactionList(transactionList);
-        });
-        status.setOnAction(e -> {
-            txStatusFilter = "ALL".equals(status.getValue()) ? null : status.getValue();
-            renderTransactionList(transactionList);
-        });
-
         DatePicker from = new DatePicker(txFrom), to = new DatePicker(txTo);
         from.setPromptText("From date");
         to.setPromptText("To date");
         from.setPrefWidth(150);
         to.setPrefWidth(150);
-        from.setOnAction(e -> {
-            txFrom = from.getValue();
-            renderTransactionList(transactionList);
-        });
-        to.setOnAction(e -> {
-            txTo = to.getValue();
-            renderTransactionList(transactionList);
-        });
 
+        FlowPane chips = new FlowPane(6, 6);
+        chips.setAlignment(Pos.CENTER_LEFT);
         Button clear = new Button("Reset filters");
-        clear.getStyleClass().addAll("secondary", "tx-filter-reset");
-        clear.setDisable(!hasTransactionFilters());
-        Runnable updateReset = () -> clear.setDisable(!hasTransactionFilters());
-        search.textProperty().addListener((o, a, b) -> updateReset.run());
-        for (Control control : List.of(network, asset, status, from, to))
-            control.addEventHandler(javafx.event.ActionEvent.ACTION, e -> updateReset.run());
-        clear.setOnAction(e -> {
-            txSearch = "";
-            txNetworkFilter = txAssetFilter = txStatusFilter = null;
-            txFrom = txTo = null;
-            search.setText("");
-            status.setValue("ALL");
-            from.setValue(null);
-            to.setValue(null);
-            txFilterOptionsRefresh.run();
-            renderTransactionList(transactionList);
-            updateReset.run();
-        });
-
-        FlowPane searchRow = new FlowPane(10, 8, directions, search, clear);
-        searchRow.setAlignment(Pos.CENTER_LEFT);
+        clear.getStyleClass().add("secondary");
+        Button toggle = new Button("Filters");
+        toggle.getStyleClass().add("secondary");
         FlowPane fields = new FlowPane(10, 8,
                 fieldCard("Network", network), fieldCard("Asset", asset), fieldCard("Status", status),
                 fieldCard("From date", from), fieldCard("To date", to));
+        fields.setVisible(filtersExpanded);
+        fields.setManaged(filtersExpanded);
+        toggle.setOnAction(e -> {
+            filtersExpanded = !filtersExpanded;
+            fields.setVisible(filtersExpanded);
+            fields.setManaged(filtersExpanded);
+        });
+
+        Runnable updateChips = () -> {
+            chips.getChildren().clear();
+            if (txNetworkFilter != null)
+                chips.getChildren().add(filterChip(networkNameOrKey(txNetworkFilter), () -> network.setValue("ALL")));
+            if (txAssetFilter != null) chips.getChildren().add(filterChip(txAssetFilter, () -> asset.setValue("ALL")));
+            if (txStatusFilter != null)
+                chips.getChildren().add(filterChip(statusText.apply(txStatusFilter), () -> status.setValue("ALL")));
+            if (txFrom != null) chips.getChildren().add(filterChip("From " + txFrom, () -> from.setValue(null)));
+            if (txTo != null) chips.getChildren().add(filterChip("To " + txTo, () -> to.setValue(null)));
+            int count = chips.getChildren().size();
+            toggle.setText(count == 0 ? "Filters" : "Filters (" + count + ")");
+            chips.setVisible(count > 0);
+            chips.setManaged(count > 0);
+            clear.setDisable(!hasTransactionFilters() && "ALL".equals(txFilter));
+        };
+        Runnable update = () -> {
+            if (updating[0]) return;
+            txNetworkFilter = "ALL".equals(network.getValue()) ? null : network.getValue();
+            txAssetFilter = "ALL".equals(asset.getValue()) ? null : asset.getValue();
+            txStatusFilter = "ALL".equals(status.getValue()) ? null : status.getValue();
+            txFrom = from.getValue();
+            txTo = to.getValue();
+            updateChips.run();
+            renderTransactionList(transactionList);
+        };
+        for (ComboBox<String> combo : List.of(network, asset, status))
+            combo.valueProperty().addListener((observable, previous, value) -> update.run());
+        from.valueProperty().addListener((observable, previous, value) -> update.run());
+        to.valueProperty().addListener((observable, previous, value) -> update.run());
+        search.textProperty().addListener((observable, previous, value) -> updateChips.run());
+        for (var node : directions.getChildren())
+            if (node instanceof ToggleButton button) button.addEventHandler(javafx.event.ActionEvent.ACTION,
+                    event -> javafx.application.Platform.runLater(updateChips));
+
+        resetFilters = () -> {
+            updating[0] = true;
+            txFilter = "ALL";
+            for (var node : directions.getChildren())
+                if (node instanceof ToggleButton button) button.setSelected("All".equals(button.getText()));
+            txSearch = "";
+            txNetworkFilter = txAssetFilter = txStatusFilter = null;
+            txFrom = txTo = null;
+            search.clear();
+            debounce.stop();
+            network.setValue("ALL");
+            asset.setValue("ALL");
+            status.setValue("ALL");
+            from.setValue(null);
+            to.setValue(null);
+            updating[0] = false;
+            updateChips.run();
+            renderTransactionList(transactionList);
+        };
+        clear.setOnAction(e -> resetFilters.run());
+        updateChips.run();
+
+        FlowPane searchRow = new FlowPane(10, 8, directions, search, toggle, clear);
+        searchRow.setAlignment(Pos.CENTER_LEFT);
         VBox panel = panel();
         panel.getStyleClass().add("tx-filter-panel");
-        panel.getChildren().addAll(searchRow, fields);
+        panel.getChildren().addAll(searchRow, chips, fields);
         return panel;
+    }
+
+    private static Button filterChip(String text, Runnable remove) {
+        Button chip = new Button(text + "  ×");
+        chip.getStyleClass().add("filter-chip");
+        chip.setAccessibleText("Remove filter " + text);
+        chip.setOnAction(event -> remove.run());
+        return chip;
     }
 
     private boolean hasTransactionFilters() {
@@ -336,7 +357,9 @@ final class TransactionsView {
     }
 
     private Button exportButton() {
-        Button b = primary("Export CSV", this::exportTransactions);
+        Button b = new Button("Export CSV");
+        b.getStyleClass().add("secondary");
+        b.setOnAction(e -> exportTransactions());
         b.setTooltip(new Tooltip("Exports the transactions currently shown (All / Incoming / Outgoing, search and filters applied)."));
         return b;
     }
@@ -344,39 +367,76 @@ final class TransactionsView {
     private void renderTransactionList(VBox list) {
         if (list == null) return;
         list.getChildren().clear();
+        transactionTable = null;
         try {
             var all = Repository.transactions();
-            long inCount = all.stream().filter(t -> "IN".equals(t.direction())).count();
             // symbol lookup for ERC-20 contracts the user tracks (so cards show USDT instead of just "ERC20")
             Map<String, String> tokenSymbols = tokenSymbolsFor(all);
-            if (txFilterOptionsRefresh != null) txFilterOptionsRefresh.run();
+            if (refreshFilterOptions != null) refreshFilterOptions.accept(all, tokenSymbols);
             var rows = all.stream().filter(t -> "ALL".equals(txFilter) || txFilter.equals(t.direction())).filter(t -> matchesTxFilters(t, tokenSymbols)).toList();
-            boolean filtered = !txSearch.isBlank() || txNetworkFilter != null || txAssetFilter != null || txStatusFilter != null || txFrom != null || txTo != null;
+            boolean filtered = hasTransactionFilters();
             long pendingCount = rows.stream()
                     .filter(t -> "PENDING".equalsIgnoreCase(safe(t.status()))
                             || "SUBMITTED".equalsIgnoreCase(safe(t.status())))
                     .count();
-            list.getChildren().add(muted(rows.size() + (filtered || !"ALL".equals(txFilter) ? " of " + all.size() + " match" : " shown") + "  ·  " + (all.size() - inCount) + " outgoing  ·  " + inCount + " incoming  ·  "
-                    + pendingCount + " awaiting confirmation  ·  statuses refresh every 15 seconds"));
+            Label results = muted(rows.size() + (filtered || !"ALL".equals(txFilter) ? " of " + all.size() + " match" : " shown")
+                    + "  ·  " + pendingCount + " awaiting confirmation");
+            results.setWrapText(true);
+            list.getChildren().add(results);
 
+            Set<TransactionHistory.IncomingKey> shown = rows.stream().filter(tx -> "IN".equals(tx.direction()))
+                    .map(TransactionHistory.IncomingKey::from).collect(java.util.stream.Collectors.toSet());
+            long hidden = lastIncoming.stream().filter(key -> !shown.contains(key)).count();
+            if (hidden > 0) {
+                Label message = muted(hidden + " recently synced transfer(s) hidden by the current filters.");
+                message.setWrapText(true);
+                Button reveal = new Button("Show all transfers");
+                reveal.getStyleClass().add("secondary");
+                reveal.setOnAction(e -> resetFilters.run());
+                FlowPane notice = new FlowPane(8, 6, message, reveal);
+                notice.getStyleClass().add("transaction-filter-notice");
+                notice.setAlignment(Pos.CENTER_LEFT);
+                list.getChildren().add(notice);
+            }
+
+            var selected = selectedTransactionId == null ? null : rows.stream()
+                    .filter(tx -> tx.id() == selectedTransactionId).findFirst().orElse(null);
+            showTransactionDetails(selected, tokenSymbols);
             if (rows.isEmpty()) {
-                list.getChildren().add(muted(filtered ? "No transactions match the current search and filters. Use \"Reset filters\" to see everything." : "IN".equals(txFilter) ? "No incoming transfers found yet. Use \"Sync incoming\" to read them from the network."
+                list.getChildren().add(muted(filtered ? "No transactions match the current search and filters."
+                        : "IN".equals(txFilter) ? "No incoming transfers yet. Use Sync incoming to check the network."
                         : "OUT".equals(txFilter) ? "No outgoing transactions yet." : "No transactions yet."));
                 return;
             }
 
-            if (rows.size() > TX_RENDER_LIMIT)
-                list.getChildren().add(muted("Showing the newest " + TX_RENDER_LIMIT + " of " + rows.size() + " matches — narrow the search or the dates to see the rest."));
-            var visibleRows = rows.subList(0, Math.min(rows.size(), TX_RENDER_LIMIT));
+            Map<String, String> networks = new HashMap<>();
+            for (var row : rows) networks.computeIfAbsent(row.network(), TransactionRowsView::networkNameOrKey);
             if (txTableView) {
-                list.getChildren().add(rowsView.table(visibleRows, tokenSymbols));
+                transactionTable = rowsView.table(rows, tokenSymbols, networks, selectedTransactionId, tableSort,
+                        tx -> showTransactionDetails(tx, tokenSymbols), sort -> tableSort = sort);
+                list.getChildren().add(transactionTable);
                 return;
             }
-
-            list.getChildren().add(rowsView.cards(visibleRows, tokenSymbols));
+            if (rows.size() > TX_RENDER_LIMIT)
+                list.getChildren().add(muted("Showing the newest " + TX_RENDER_LIMIT + " matches. Switch to Table for all results."));
+            var visibleRows = rows.subList(0, Math.min(rows.size(), TX_RENDER_LIMIT));
+            list.getChildren().add(rowsView.cards(visibleRows, tokenSymbols, networks, selectedTransactionId,
+                    tx -> showTransactionDetails(tx, tokenSymbols)));
         } catch (Exception e) {
             list.getChildren().add(muted("Could not load transactions: " + rootMessage(e)));
         }
+    }
+
+    private void showTransactionDetails(Repository.Tx tx, Map<String, String> symbols) {
+        selectedTransactionId = tx == null ? null : tx.id();
+        transactionDetails.getChildren().clear();
+        transactionDetails.setVisible(tx != null);
+        transactionDetails.setManaged(tx != null);
+        if (tx != null) transactionDetails.getChildren().add(rowsView.details(tx, symbols, () -> {
+            showTransactionDetails(null, symbols);
+            if (transactionTable != null) transactionTable.getSelectionModel().clearSelection();
+            else renderTransactionList(transactionList);
+        }));
     }
 
     private void pollPendingTransactions() {
@@ -419,7 +479,10 @@ final class TransactionsView {
                 if (incomingSyncLabel != null && app.isCurrentPage("Transactions"))
                     incomingSyncLabel.setText("Incoming: checked " + time + " · " + nets + " wallet/network pairs · "
                             + changedCount + " updated" + (errs.isEmpty() ? "" : " · " + errs.size() + " source(s) failed"));
-                if (changedCount > 0 && app.isCurrentPage("Transactions")) renderTransactionList(transactionList);
+                if (changedCount > 0) {
+                    lastIncoming = result.incoming();
+                    if (app.isCurrentPage("Transactions")) renderTransactionList(transactionList);
+                }
                 if (!errs.isEmpty() && manual)
                     app.error("Some incoming sources could not be read:\n" + String.join("\n", errs));
                 else if (manual)
@@ -434,11 +497,13 @@ final class TransactionsView {
     private List<Repository.Tx> visibleTransactions() throws Exception {
         var all = Repository.transactions();
         var symbols = tokenSymbolsFor(all);
-        return all.stream().filter(t -> "ALL".equals(txFilter) || txFilter.equals(t.direction())).filter(t -> matchesTxFilters(t, symbols)).toList();
+        var rows = all.stream().filter(t -> "ALL".equals(txFilter) || txFilter.equals(t.direction()))
+                .filter(t -> matchesTxFilters(t, symbols)).toList();
+        return txTableView ? TransactionRowsView.sortedForExport(rows, tableSort) : rows;
     }
 
     /**
-     * Exports exactly the filtered result (not the whole history), newest first like the page.
+     * Exports the filtered result in the current view order.
      */
     private void exportTransactions() {
         List<Repository.Tx> rows;
@@ -532,6 +597,10 @@ final class TransactionsView {
     }
 
     void onExit() {
+        if (searchDebounce != null) {
+            searchDebounce.stop();
+            searchDebounce = null;
+        }
         if (transactionPolling != null) {
             transactionPolling.stop();
             transactionPolling = null;

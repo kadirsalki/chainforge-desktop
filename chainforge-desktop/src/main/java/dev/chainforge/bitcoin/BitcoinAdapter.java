@@ -3,16 +3,11 @@ package dev.chainforge.bitcoin;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.chainforge.core.ChainAdapter;
-import org.bitcoinj.base.Address;
 import org.bitcoinj.base.BitcoinNetwork;
 import org.bitcoinj.base.Coin;
 import org.bitcoinj.base.Sha256Hash;
 import org.bitcoinj.base.VarInt;
-import org.bitcoinj.core.Transaction;
-import org.bitcoinj.core.TransactionInput;
-import org.bitcoinj.core.TransactionOutPoint;
-import org.bitcoinj.core.TransactionOutput;
-import org.bitcoinj.core.TransactionWitness;
+import org.bitcoinj.core.*;
 import org.bitcoinj.crypto.ECKey;
 import org.bitcoinj.script.ScriptBuilder;
 
@@ -23,14 +18,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -42,7 +30,9 @@ import java.util.function.Consumer;
  */
 public final class BitcoinAdapter implements ChainAdapter {
     private static final long SATS_PER_BTC = 100_000_000L;
-    /** Standard dust limit for P2WPKH outputs. */
+    /**
+     * Standard dust limit for P2WPKH outputs.
+     */
     private static final long DUST_SATS = 294;
     private static final long MAX_FEE_RATE = 200; // sat/vB safety cap
     private static final int MAX_STANDARD_VSIZE = 100_000;
@@ -67,7 +57,8 @@ public final class BitcoinAdapter implements ChainAdapter {
      * @param api Esplora-compatible base URL, e.g. https://mempool.space/testnet/api (testnet3) or https://mempool.space/api (mainnet)
      */
     public BitcoinAdapter(String networkKey, String api, BitcoinNetwork net) {
-        if (api == null || api.isBlank()) throw new IllegalArgumentException("Bitcoin API URL is empty for " + networkKey);
+        if (api == null || api.isBlank())
+            throw new IllegalArgumentException("Bitcoin API URL is empty for " + networkKey);
         this.networkKey = networkKey;
         this.api = api.trim().replaceAll("/+$", "");
         this.net = net;
@@ -180,7 +171,8 @@ public final class BitcoinAdapter implements ChainAdapter {
                 // A batch can leave dozens of transactions pending; asking the API about each one every few
                 // seconds is what triggers rate limits. A block takes ~10 min, so once a minute is plenty.
                 Long last = lastStatusCheck.get(txid);
-                if (last != null && System.currentTimeMillis() - last < 60_000L) return new StatusResult("PENDING", null, null);
+                if (last != null && System.currentTimeMillis() - last < 60_000L)
+                    return new StatusResult("PENDING", null, null);
                 lastStatusCheck.put(txid, System.currentTimeMillis());
                 HttpResponse<String> res = send(req("/tx/" + txid + "/status").GET().build());
                 // Unknown to the API (not yet propagated / indexed) is not proof of failure.
@@ -310,7 +302,8 @@ public final class BitcoinAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset) {
-        return transfer(privateKey, to, amount, asset, ignored -> {});
+        return transfer(privateKey, to, amount, asset, ignored -> {
+        });
     }
 
     @Override
@@ -320,7 +313,8 @@ public final class BitcoinAdapter implements ChainAdapter {
     }
 
     public CompletableFuture<TransferResult> transferBatch(String privateKey, List<Payment> payments) {
-        return transferBatch(privateKey, payments, ignored -> {});
+        return transferBatch(privateKey, payments, ignored -> {
+        });
     }
 
     public CompletableFuture<TransferResult> transferBatch(String privateKey, List<Payment> payments,
@@ -329,7 +323,7 @@ public final class BitcoinAdapter implements ChainAdapter {
     }
 
     private CompletableFuture<TransferResult> submitPayments(String privateKey, List<Payment> payments, String asset,
-                                                              Consumer<String> onBroadcast) {
+                                                             Consumer<String> onBroadcast) {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 requireBtc(asset);
@@ -421,7 +415,8 @@ public final class BitcoinAdapter implements ChainAdapter {
                     if (spendsOwnCoins) continue; // outgoing (or change) - not a deposit
                     long received = 0;
                     for (JsonNode o : tx.path("vout"))
-                        if (address.equalsIgnoreCase(o.path("scriptpubkey_address").asText())) received += o.path("value").asLong();
+                        if (address.equalsIgnoreCase(o.path("scriptpubkey_address").asText()))
+                            received += o.path("value").asLong();
                     if (received <= 0) continue;
                     boolean confirmed = tx.path("status").path("confirmed").asBoolean(false);
                     String ts = confirmed && tx.path("status").has("block_time") ? ChainAdapter.utc(tx.path("status").path("block_time").asLong()) : null;

@@ -41,8 +41,7 @@
 .tx-status-failed{-fx-background-color:#40242b;-fx-text-fill:#ff9aa8;-fx-padding:6 9;-fx-background-radius:14;-fx-font-size:9px;-fx-font-weight:bold}
 .tx-status-pending{-fx-background-color:#3b321e;-fx-text-fill:#f4cb76;-fx-padding:6 9;-fx-background-radius:14;-fx-font-size:9px;-fx-font-weight:bold}
 .transaction-amount-in{-fx-text-fill:#61dfb7;-fx-font-size:13px;-fx-font-weight:bold}
-.tx-dir-in{-fx-background-color:#173b35;-fx-text-fill:#61dfb7;-fx-padding:6 9;-fx-background-radius:14;-fx-font-size:9px;-fx-font-weight:bold}
-.tx-dir-out{-fx-background-color:#26324a;-fx-text-fill:#9db4e6;-fx-padding:6 9;-fx-background-radius:14;-fx-font-size:9px;-fx-font-weight:bold}
+.tx-dir-in,.tx-dir-out{-fx-background-color:#25344c;-fx-text-fill:#bdcdeb;-fx-padding:6 9;-fx-background-radius:14;-fx-font-size:9px;-fx-font-weight:bold}
 .filter-toggle{-fx-background-color:#1b2538;-fx-text-fill:#aebbd6;-fx-background-radius:8;-fx-padding:7 13;-fx-cursor:hand}
 .filter-toggle:selected{-fx-background-color:#2f4a8a;-fx-text-fill:#f1f5fc;-fx-font-weight:bold}
 .polling-indicator{-fx-text-fill:#61dfb7;-fx-font-size:11px}
@@ -54,7 +53,7 @@
 .network-card-title{-fx-text-fill:#f0f5ff;-fx-font-size:15px;-fx-font-weight:700}
 .network-glyph{-fx-background-color:#202d47;-fx-background-radius:11;-fx-text-fill:#aebcff;-fx-font-size:20px;-fx-min-width:40;-fx-min-height:40;-fx-alignment:center}
 .network-state-active{-fx-background-color:#173b35;-fx-text-fill:#61dfb7;-fx-padding:6 9;-fx-background-radius:14;-fx-font-size:9px;-fx-font-weight:bold}
-.network-state-disabled{-fx-background-color:#3a2c2e;-fx-text-fill:#e9a4a4;-fx-padding:6 9;-fx-background-radius:14;-fx-font-size:9px;-fx-font-weight:bold}
+.network-state-disabled{-fx-background-color:#232c3b;-fx-text-fill:#adb9cd;-fx-padding:6 9;-fx-background-radius:14;-fx-font-size:9px;-fx-font-weight:bold}
 .network-detail-label{-fx-text-fill:#74869e;-fx-font-size:9px;-fx-font-weight:bold}
 .network-detail-value{-fx-text-fill:#cbd7e8;-fx-font-size:11px}
 .recipient-card{-fx-min-height:105}
@@ -104,18 +103,16 @@
 .transaction-table .table-cell {-fx-alignment: center-left; -fx-padding: 0 7; -fx-border-color: transparent; -fx-text-fill: #dce5f2;}
 .transaction-table .hyperlink {-fx-padding: 0; -fx-border-insets: 0;}
 
-.wallet-menu {-fx-padding: 0 9; -fx-min-height: 38; -fx-cursor: hand;}
-.wallet-menu > .label {-fx-padding: 0 6; -fx-text-fill: #dce5f2;}
-.wallet-menu.primary > .label {-fx-text-fill: white;}
-.wallet-menu > .arrow-button {-fx-padding: 0 4 0 6;}
-.wallet-menu > .arrow-button > .arrow {-fx-background-color: #dce5f2;}
-.wallet-menu:focused {-fx-border-color: #91a7ff; -fx-border-radius: 8;}
-.wallet-menu .context-menu {-fx-background-color: #182333; -fx-border-color: #2a394d; -fx-background-radius: 8; -fx-border-radius: 8; -fx-padding: 4;}
-.wallet-menu-item {-fx-background-color: #182333; -fx-padding: 8 12;}
-.wallet-menu-item > .label {-fx-text-fill: #dce5f2;}
-.wallet-menu-item:focused {-fx-background-color: #2f4a8a; -fx-background-radius: 5;}
-.wallet-delete {-fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: #ffa0aa;}
-.wallet-delete:hover {-fx-background-color: #40242b;}
+.action-menu {-fx-padding: 0 9; -fx-min-height: 38; -fx-cursor: hand;}
+.action-menu > .label {-fx-padding: 0 6; -fx-text-fill: #dce5f2;}
+.action-menu.primary > .label {-fx-text-fill: white;}
+.action-menu > .arrow-button {-fx-padding: 0 4 0 6;}
+.action-menu > .arrow-button > .arrow {-fx-background-color: #dce5f2;}
+.action-menu:focused {-fx-border-color: #91a7ff; -fx-border-radius: 8;}
+.action-menu .context-menu {-fx-background-color: #182333; -fx-border-color: #2a394d; -fx-background-radius: 8; -fx-border-radius: 8; -fx-padding: 4;}
+.action-menu-item {-fx-background-color: #182333; -fx-padding: 8 12;}
+.action-menu-item > .label {-fx-text-fill: #dce5f2;}
+.action-menu-item:focused {-fx-background-color: #2f4a8a; -fx-background-radius: 5;}
 
 .sim-side-title {-fx-font-size: 10px; -fx-font-weight: bold;}
 .text-success {-fx-text-fill: #57d6ad;}
@@ -168,3 +165,47 @@
     -fx-alignment: center-left; -fx-background-color: #1b293b; -fx-background-radius: 6;
     -fx-text-fill: #dce5f2; -fx-font-size: 11px; -fx-padding: 0 8;
 }
+
+/* Action hierarchy, transaction inspector, and fixed simulation actions. */
+.primary, .secondary, .nav {-fx-border-width: 1;}
+.primary, .nav {-fx-border-color: transparent; -fx-border-radius: 9;}
+.primary:hover {-fx-background-color: #7d8dff;}
+.secondary:hover {-fx-background-color: #223249;}
+.button:focused, .menu-button:focused, .toggle-button:focused {
+    -fx-border-width: 1;
+    -fx-border-color: #91a7ff;
+}
+.action-menu-item > .context-menu {-fx-background-color: #182333;}
+.action-menu-item.destructive-menu-item > .label {-fx-text-fill: #ff9aa8;}
+.wallet-more .arrow-button {-fx-padding: 0;}
+.wallet-more .arrow-button .arrow {-fx-opacity: 0; -fx-padding: 0;}
+.wallet-more > .label {-fx-font-size: 17px;}
+
+.transaction-card-amount {-fx-font-size: 19px; -fx-font-weight: bold; -fx-text-fill: #f1f5fc;}
+.transaction-card-selected {-fx-border-color: #91a7ff;}
+.transaction-inspector {-fx-background-color: #162233;}
+.content .transaction-inspector .inspector-dismiss {
+    -fx-min-width: 32; -fx-max-width: 32; -fx-min-height: 32;
+    -fx-pref-height: 32; -fx-max-height: 32; -fx-padding: 0;
+}
+.content .filter-chip {
+    -fx-min-height: 30; -fx-pref-height: 30; -fx-max-height: 30;
+    -fx-padding: 0 10; -fx-background-radius: 15; -fx-border-radius: 15;
+    -fx-background-color: #25365a; -fx-text-fill: #d3e1ff;
+}
+.content .filter-chip:hover {-fx-background-color: #344d7a;}
+.transaction-filter-notice {
+    -fx-background-color: #2f281d; -fx-border-color: #594829;
+    -fx-background-radius: 8; -fx-border-radius: 8; -fx-padding: 8;
+}
+.transaction-filter-notice > .label {-fx-text-fill: #f4cb76;}
+
+.simulation-actionbar {
+    -fx-padding: 12 32;
+    -fx-background-color: #101927;
+    -fx-border-color: #29384d;
+    -fx-border-width: 1 0 0 0;
+}
+.simulation-actionbar .button {-fx-min-height: 40; -fx-padding: 0 14;}
+.simulation-actionbar .stop-simulation {-fx-text-fill: #ffabb6; -fx-border-color: #73404b;}
+.simulation-actionbar .stop-simulation:hover {-fx-background-color: #40242b;}

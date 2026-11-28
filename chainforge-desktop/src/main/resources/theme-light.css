@@ -38,7 +38,7 @@
 .nav { -fx-text-fill: #465872; }
 .nav:hover, .quick:hover { -fx-background-color: #e7edf7; -fx-text-fill: #17243b; }
 .nav.active, .network-glyph { -fx-background-color: #e3e9ff; -fx-text-fill: #283f9c; }
-.mark, .primary, .wallet-menu.primary > .label { -fx-text-fill: white; }
+.mark, .primary, .action-menu.primary > .label { -fx-text-fill: white; }
 .mark { -fx-background-color: linear-gradient(to bottom right, #465bc5, #7452cf); }
 .primary, .dialog-pane .button:default { -fx-background-color: #465bc5; -fx-border-color: #465bc5; }
 .primary:hover, .dialog-pane .button:default:hover { -fx-background-color: #374ba8; }
@@ -77,12 +77,12 @@
     -fx-text-fill: white;
 }
 
-.pill, .monitor-pill, .tx-status-success, .tx-dir-in, .network-state-active {
+.pill, .monitor-pill, .tx-status-success, .network-state-active {
     -fx-background-color: #def4eb;
     -fx-text-fill: #116147;
 }
-.status-pill, .tx-dir-out { -fx-background-color: #e4eaff; -fx-text-fill: #3047a9; }
-.tx-status-failed, .network-state-disabled { -fx-background-color: #fae7ea; -fx-text-fill: #972b3f; }
+.status-pill { -fx-background-color: #e4eaff; -fx-text-fill: #3047a9; }
+.tx-status-failed { -fx-background-color: #fae7ea; -fx-text-fill: #972b3f; }
 .tx-status-pending { -fx-background-color: #fff0cd; -fx-text-fill: #754700; }
 .text-success, .transaction-amount-in, .polling-indicator { -fx-text-fill: #116147; }
 .text-warning { -fx-text-fill: #754700; }
@@ -109,12 +109,10 @@
 .dialog-pane .button-bar { -fx-background-color: #fff; -fx-border-color: #dce3ee; }
 .dialog-pane:header .header-panel .label { -fx-text-fill: #17243b; }
 .dialog-pane > .content.label { -fx-text-fill: #465872; }
-.wallet-menu > .label, .wallet-menu-item > .label { -fx-text-fill: #263651; }
-.wallet-menu.secondary > .arrow-button > .arrow { -fx-background-color: #465872; }
-.wallet-menu .context-menu, .wallet-menu-item { -fx-background-color: #fff; -fx-border-color: #dce3ee; }
-.wallet-menu-item:focused { -fx-background-color: #e3e9ff; }
-.wallet-delete { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: #972b3f; }
-.wallet-delete:hover { -fx-background-color: #fae7ea; }
+.action-menu > .label, .action-menu-item > .label { -fx-text-fill: #263651; }
+.action-menu.secondary > .arrow-button > .arrow { -fx-background-color: #465872; }
+.action-menu .context-menu, .action-menu-item { -fx-background-color: #fff; -fx-border-color: #dce3ee; }
+.action-menu-item:focused { -fx-background-color: #e3e9ff; }
 .sim-side:focused {-fx-border-color: #465bc5;}
 
 .timeline-row {-fx-border-color: #dce3ee;}
@@ -125,3 +123,19 @@
 .timeline-confirmed {-fx-background-color: #11825c;}
 .timeline-failed {-fx-background-color: #bd4056;}
 .content .simulation-timeline .timeline-lane {-fx-background-color: #e7edf7; -fx-text-fill: #17243b;}
+
+.nav:focused, .button:focused, .menu-button:focused, .toggle-button:focused {-fx-border-color: #465bc5;}
+.action-menu-item > .context-menu {-fx-background-color: white;}
+.action-menu-item.destructive-menu-item > .label {-fx-text-fill: #972b3f;}
+.tx-dir-in, .tx-dir-out {-fx-background-color: #e6edf8; -fx-text-fill: #3e5272;}
+.network-state-disabled {-fx-background-color: #edf1f8; -fx-text-fill: #465872;}
+.transaction-card-amount {-fx-text-fill: #17243b;}
+.transaction-card-selected {-fx-border-color: #465bc5;}
+.transaction-inspector {-fx-background-color: #f0f4fa;}
+.content .filter-chip {-fx-background-color: #e3e9ff; -fx-text-fill: #243787;}
+.content .filter-chip:hover {-fx-background-color: #d6e0fc;}
+.transaction-filter-notice {-fx-background-color: #fff6df; -fx-border-color: #e7cc91;}
+.transaction-filter-notice > .label {-fx-text-fill: #754700;}
+.simulation-actionbar {-fx-background-color: white; -fx-border-color: #dce3ee;}
+.simulation-actionbar .stop-simulation {-fx-text-fill: #972b3f; -fx-border-color: #db9eab;}
+.simulation-actionbar .stop-simulation:hover {-fx-background-color: #fae7ea;}

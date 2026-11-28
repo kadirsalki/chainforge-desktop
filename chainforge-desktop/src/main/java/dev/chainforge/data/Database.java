@@ -44,13 +44,18 @@ public final class Database {
                 // Migration: outgoing transfers remember which simulation batch sent them (for the post-simulation summary).
                 var transactionColumns = new java.util.HashSet<String>();
                 try (ResultSet cols = s.executeQuery("PRAGMA table_info(transactions)")) {
-                    while (cols.next()) transactionColumns.add(cols.getString("name").toLowerCase(java.util.Locale.ROOT));
+                    while (cols.next())
+                        transactionColumns.add(cols.getString("name").toLowerCase(java.util.Locale.ROOT));
                 }
-                if (!transactionColumns.contains("job_id")) s.execute("ALTER TABLE transactions ADD COLUMN job_id INTEGER");
-                if (!transactionColumns.contains("token_symbol")) s.execute("ALTER TABLE transactions ADD COLUMN token_symbol TEXT");
-                if (!transactionColumns.contains("retry_of")) s.execute("ALTER TABLE transactions ADD COLUMN retry_of INTEGER");
+                if (!transactionColumns.contains("job_id"))
+                    s.execute("ALTER TABLE transactions ADD COLUMN job_id INTEGER");
+                if (!transactionColumns.contains("token_symbol"))
+                    s.execute("ALTER TABLE transactions ADD COLUMN token_symbol TEXT");
+                if (!transactionColumns.contains("retry_of"))
+                    s.execute("ALTER TABLE transactions ADD COLUMN retry_of INTEGER");
                 for (String column : new String[]{"submission_started_at", "broadcast_at", "resolved_at"}) {
-                    if (!transactionColumns.contains(column)) s.execute("ALTER TABLE transactions ADD COLUMN " + column + " TEXT");
+                    if (!transactionColumns.contains(column))
+                        s.execute("ALTER TABLE transactions ADD COLUMN " + column + " TEXT");
                 }
                 s.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_retry_source ON transactions(retry_of) WHERE retry_of IS NOT NULL");
                 s.execute("CREATE INDEX IF NOT EXISTS idx_tx_job ON transactions(job_id)");
@@ -66,9 +71,11 @@ public final class Database {
                         """);
                 boolean hasBitcoinBatch = false;
                 try (ResultSet cols = s.executeQuery("PRAGMA table_info(simulation_templates)")) {
-                    while (cols.next()) if ("bitcoin_batch".equalsIgnoreCase(cols.getString("name"))) hasBitcoinBatch = true;
+                    while (cols.next())
+                        if ("bitcoin_batch".equalsIgnoreCase(cols.getString("name"))) hasBitcoinBatch = true;
                 }
-                if (!hasBitcoinBatch) s.execute("ALTER TABLE simulation_templates ADD COLUMN bitcoin_batch INTEGER NOT NULL DEFAULT 0");
+                if (!hasBitcoinBatch)
+                    s.execute("ALTER TABLE simulation_templates ADD COLUMN bitcoin_batch INTEGER NOT NULL DEFAULT 0");
                 s.execute("CREATE TABLE IF NOT EXISTS incoming_sync_history(network_key TEXT PRIMARY KEY, succeeded_at TEXT NOT NULL)");
                 s.execute("INSERT OR IGNORE INTO networks(name,family,network_key,chain_id,rpc_url,explorer_url,is_testnet) VALUES('Ethereum Sepolia','EVM','ethereum-sepolia','11155111','https://ethereum-sepolia-rpc.publicnode.com','https://sepolia.etherscan.io',1)");
                 s.execute("INSERT OR IGNORE INTO networks(name,family,network_key,chain_id,rpc_url,explorer_url,is_testnet) VALUES('Solana Devnet','SOLANA','solana-devnet',NULL,'https://api.devnet.solana.com','https://explorer.solana.com',1)");

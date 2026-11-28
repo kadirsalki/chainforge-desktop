@@ -1,16 +1,12 @@
 package dev.chainforge.ui;
 
-import java.util.List;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 
-import static dev.chainforge.ui.ViewSupport.fieldCard;
-import static dev.chainforge.ui.ViewSupport.muted;
-import static dev.chainforge.ui.ViewSupport.pageShell;
-import static dev.chainforge.ui.ViewSupport.panel;
-import static dev.chainforge.ui.ViewSupport.primary;
-import static dev.chainforge.ui.ViewSupport.section;
+import java.util.List;
+
+import static dev.chainforge.ui.ViewSupport.*;
 
 final class SettingsView {
     private final MainView app;
@@ -31,7 +27,7 @@ final class SettingsView {
         theme.setMaxWidth(180);
         themePanel.getChildren().addAll(section("APPEARANCE"), themeField);
         VBox vault = panel();
-        vault.getChildren().addAll(section("WALLET SECURITY"), muted("Private keys are encrypted using AES-256-GCM. Passwords are derived with PBKDF2-HMAC-SHA256 (310,000 iterations). The master password is not stored."), primary("Clear all unlocked keys", () -> {
+        vault.getChildren().addAll(section("WALLET SECURITY"), muted("Private keys are encrypted using AES-256-GCM. Passwords are derived with PBKDF2-HMAC-SHA256 (310,000 iterations). The master password is not stored."), secondary("Clear all unlocked keys", () -> {
             app.clearKeys();
             app.notifyStatus("All in-memory keys cleared.");
             app.alert("Vault locked", "All decrypted private keys were cleared from memory.");
