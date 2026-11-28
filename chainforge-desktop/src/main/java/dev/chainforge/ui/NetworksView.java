@@ -1,5 +1,6 @@
 package dev.chainforge.ui;
 
+import dev.chainforge.core.ChainFamily;
 import dev.chainforge.data.Repository;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
@@ -26,11 +27,11 @@ final class NetworksView {
             networks = List.of();
         }
         long enabled = networks.stream().filter(Repository.Network::enabled).count();
-        long evm = networks.stream().filter(n -> "EVM".equalsIgnoreCase(n.family())).count();
-        long sol = networks.stream().filter(n -> "SOLANA".equalsIgnoreCase(n.family())).count();
-        long btc = networks.stream().filter(n -> "BITCOIN".equalsIgnoreCase(n.family())).count();
+        long evm = networks.stream().filter(n -> n.familyType() == ChainFamily.EVM).count();
+        long sol = networks.stream().filter(n -> n.familyType() == ChainFamily.SOLANA).count();
+        long btc = networks.stream().filter(n -> n.familyType() == ChainFamily.BITCOIN).count();
         TilePane summary = new TilePane(12, 12, stat("CONFIGURED NETWORKS", String.valueOf(networks.size())),
-                stat("ACTIVE NETWORKS", String.valueOf(enabled)), stat("EVM NETWORKS", String.valueOf(evm)), stat("SOLANA NETWORKS", String.valueOf(sol)), stat("BITCOIN NETWORKS", String.valueOf(btc)), stat("XRP NETWORKS", String.valueOf(networks.stream().filter(n -> "XRP".equalsIgnoreCase(n.family())).count())));
+                stat("ACTIVE NETWORKS", String.valueOf(enabled)), stat("EVM NETWORKS", String.valueOf(evm)), stat("SOLANA NETWORKS", String.valueOf(sol)), stat("BITCOIN NETWORKS", String.valueOf(btc)), stat("XRP NETWORKS", String.valueOf(networks.stream().filter(n -> n.familyType() == ChainFamily.XRP).count())));
         summary.setPrefColumns(6);
         VBox configured = new VBox(14);
         HBox heading = new HBox(8);
@@ -92,7 +93,7 @@ final class NetworksView {
                         if (!"ENABLE MAINNET".equals(typed.trim())) return;
                     }
                     Repository.setNetworkEnabled(n.key(), !n.enabled());
-                    app.showPage("Networks");
+                    app.showPage(Page.NETWORKS);
                 } catch (Exception ex) {
                     app.error(rootMessage(ex));
                 }
@@ -134,7 +135,7 @@ final class NetworksView {
         fields.add(fieldCard("UNIQUE NETWORK KEY", key), 1, 0);
         fields.add(fieldCard("CHAIN ID", chain), 0, 1);
         fields.add(fieldCard("HTTPS RPC URL", rpc), 1, 1);
-        TextField symbol = new TextField("ETH");
+        TextField symbol = new TextField(ChainFamily.EVM.nativeSymbol());
         symbol.setPromptText("e.g. ETH, AVAX, POL");
         fields.add(fieldCard("BLOCK EXPLORER URL (OPTIONAL)", explorer), 0, 2);
         fields.add(fieldCard("NATIVE COIN SYMBOL", symbol), 1, 2);
@@ -144,8 +145,8 @@ final class NetworksView {
                     throw new IllegalArgumentException("Name, key and RPC URL are required.");
                 if (!rpc.getText().startsWith("https://"))
                     throw new IllegalArgumentException("Use an HTTPS RPC endpoint.");
-                Repository.saveNetwork(name.getText().trim(), "EVM", key.getText().trim(), chain.getText().trim(), rpc.getText().trim(), explorer.getText().trim(), true, symbol.getText().trim());
-                app.showPage("Networks");
+                Repository.saveNetwork(name.getText().trim(), ChainFamily.EVM.name(), key.getText().trim(), chain.getText().trim(), rpc.getText().trim(), explorer.getText().trim(), true, symbol.getText().trim());
+                app.showPage(Page.NETWORKS);
                 app.notifyStatus("Network saved.");
             } catch (Exception e) {
                 app.error(rootMessage(e));

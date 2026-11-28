@@ -1,5 +1,6 @@
 package dev.chainforge.ui;
 
+import dev.chainforge.core.TransactionDirection;
 import dev.chainforge.data.Repository;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
@@ -7,7 +8,6 @@ import javafx.scene.control.ProgressBar;
 import javafx.scene.control.Separator;
 import javafx.scene.layout.*;
 
-import java.util.Locale;
 
 import static dev.chainforge.ui.ViewSupport.*;
 
@@ -24,20 +24,19 @@ final class OverviewView {
         try {
             recipients = Repository.count("recipients");
             for (var tx : Repository.transactions()) {
-                if ("IN".equals(tx.direction())) continue; // received transfers are not part of the simulation stats
+                if (tx.directionType() == TransactionDirection.IN) continue; // received transfers are not part of the simulation stats
                 total++;
-                String st = safe(tx.status()).toUpperCase(Locale.ROOT);
-                switch (st) {
-                    case "CONFIRMED", "SUCCESS" -> confirmed++;
-                    case "PENDING", "SUBMITTED" -> pending++;
-                    case "FAILED" -> failed++;
+                switch (tx.statusType()) {
+                    case CONFIRMED, SUCCESS -> confirmed++;
+                    case PENDING, SUBMITTED -> pending++;
+                    case FAILED -> failed++;
                 }
             }
         } catch (Exception ignored) {
         }
         TilePane stats = new TilePane(12, 12);
         stats.setPrefColumns(6);
-        stats.getChildren().addAll(stat("WALLETS", count("wallets")), stat("ACTIVE NETWORKS", activeNetworks()), stat("RECIPIENTS", String.valueOf(recipients)), stat("CONFIRMED", String.valueOf(confirmed)), stat("PENDING", String.valueOf(pending)), stat("FAILED", String.valueOf(failed)));
+        stats.getChildren().addAll(stat("WALLETS", walletCount()), stat("ACTIVE NETWORKS", activeNetworks()), stat("RECIPIENTS", String.valueOf(recipients)), stat("CONFIRMED", String.valueOf(confirmed)), stat("PENDING", String.valueOf(pending)), stat("FAILED", String.valueOf(failed)));
         VBox monitor = panel();
         HBox heading = new HBox(10);
         heading.setAlignment(Pos.CENTER_LEFT);
@@ -67,7 +66,7 @@ final class OverviewView {
                 HBox row = new HBox(12);
                 row.setAlignment(Pos.CENTER_LEFT);
                 VBox details = new VBox(3);
-                boolean incoming = "IN".equals(tx.direction());
+                boolean incoming = tx.directionType() == TransactionDirection.IN;
                 details.getChildren().addAll(new Label((incoming ? "↓ from " + shortHash(tx.from()) : "↑ " + shortHash(tx.to()))), muted((incoming ? "+" : "") + safe(tx.amount()) + " " + safe(tx.asset())));
                 Region push = new Region();
                 HBox.setHgrow(push, Priority.ALWAYS);
@@ -79,15 +78,15 @@ final class OverviewView {
         } catch (Exception ex) {
             table.getChildren().add(muted(ex.getMessage()));
         }
-        HBox actions = new HBox(10, secondary("+ Create wallet", () -> app.showPage("Wallets")), secondary("+ Add recipients", () -> app.showPage("Recipients")), primary("+ New simulation", () -> app.showPage("Simulations")));
+        HBox actions = new HBox(10, secondary("+ Create wallet", () -> app.showPage(Page.WALLETS)), secondary("+ Add recipients", () -> app.showPage(Page.RECIPIENTS)), primary("+ New simulation", () -> app.showPage(Page.SIMULATIONS)));
         monitor.getChildren().addAll(heading, muted("Execution progress"), bar, labels);
         v.getChildren().addAll(stats, monitor, actions, table, muted("MAINNET DISABLED BY DEFAULT  •  LOCAL SQLITE  •  AES-256-GCM ENCRYPTED WALLET STORAGE"));
         return v;
     }
 
-    private String count(String table) {
+    private String walletCount() {
         try {
-            return String.valueOf(Repository.count(table));
+            return String.valueOf(Repository.count("wallets"));
         } catch (Exception e) {
             return "—";
         }

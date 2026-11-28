@@ -1,11 +1,16 @@
 package dev.chainforge.data;
 
+import dev.chainforge.core.ChainFamily;
+import dev.chainforge.core.SimulationJobStatus;
+import dev.chainforge.core.TransactionDirection;
+import dev.chainforge.core.TransactionStatus;
+
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
 public final class Repository {
+    public static final String DEFAULT_RECIPIENT_GROUP = "Default";
     private Repository() {
     }
 
@@ -26,23 +31,27 @@ public final class Repository {
 
     public record Tx(long id, String network, String hash, String from, String to, String amount, String asset,
                      String fee, String status, String error, String created, String direction, String tokenSymbol) {
+        public TransactionStatus statusType() {
+            return TransactionStatus.fromCode(status);
+        }
+
+        public TransactionDirection directionType() {
+            return TransactionDirection.fromCode(direction);
+        }
     }
 
     public record Network(long id, String name, String family, String key, String chainId, String rpc, String explorer,
                           boolean testnet, boolean enabled, String nativeSymbol) {
+        public ChainFamily familyType() {
+            return ChainFamily.fromCode(family);
+        }
     }
 
     /**
      * Ticker of the native coin when a network row has none stored (ETH for any EVM chain, SOL, BTC, XRP).
      */
     public static String defaultSymbol(String family) {
-        if (family == null) return "ETH";
-        return switch (family.toUpperCase()) {
-            case "SOLANA" -> "SOL";
-            case "BITCOIN" -> "BTC";
-            case "XRP" -> "XRP";
-            default -> "ETH";
-        };
+        return ChainFamily.fromCode(family).nativeSymbol();
     }
 
     public record Token(long id, String network, String contract, String symbol, String name, int decimals) {
@@ -89,14 +98,11 @@ public final class Repository {
         return out;
     }
 
-    public static long createRecipientGroup(String network, String name) throws SQLException {
-        try (var c = Database.connect(); var p = c.prepareStatement("INSERT INTO recipient_groups(name,network_key) VALUES(?,?)", Statement.RETURN_GENERATED_KEYS)) {
+    public static void createRecipientGroup(String network, String name) throws SQLException {
+        try (var c = Database.connect(); var p = c.prepareStatement("INSERT INTO recipient_groups(name,network_key) VALUES(?,?)")) {
             p.setString(1, name);
             p.setString(2, network);
             p.executeUpdate();
-            try (var k = p.getGeneratedKeys()) {
-                return k.next() ? k.getLong(1) : -1;
-            }
         }
     }
 
@@ -142,18 +148,6 @@ public final class Repository {
             }
         }
         return out;
-    }
-
-    public static void addRecipient(String network, String label, String address) throws SQLException {
-        long group;
-        try (var c = Database.connect(); var p = c.prepareStatement("SELECT id FROM recipient_groups WHERE network_key=? AND name='Default'")) {
-            p.setString(1, network);
-            try (var r = p.executeQuery()) {
-                if (r.next()) group = r.getLong(1);
-                else group = createRecipientGroup(network, "Default");
-            }
-        }
-        addRecipient(network, group, label, address);
     }
 
     public static void addRecipient(String network, long groupId, String label, String address) throws SQLException {
@@ -206,7 +200,7 @@ public final class Repository {
 
     private static Tx txFrom(java.sql.ResultSet r) throws SQLException {
         String dir = r.getString("direction");
-        return new Tx(r.getLong("id"), r.getString("network_key"), r.getString("tx_hash"), r.getString("from_address"), r.getString("to_address"), r.getString("amount"), r.getString("asset"), r.getString("fee"), r.getString("status"), r.getString("error"), r.getString("created_at"), dir == null || dir.isBlank() ? "OUT" : dir, r.getString("token_symbol"));
+        return new Tx(r.getLong("id"), r.getString("network_key"), r.getString("tx_hash"), r.getString("from_address"), r.getString("to_address"), r.getString("amount"), r.getString("asset"), r.getString("fee"), r.getString("status"), r.getString("error"), r.getString("created_at"), dir == null || dir.isBlank() ? TransactionDirection.OUT.name() : dir, r.getString("token_symbol"));
     }
 
     /**
@@ -307,30 +301,6 @@ public final class Repository {
                 out.add(new SimJob(r.getLong("id"), r.getString("network_key"), r.getString("status"), r.getInt("recipient_count"), r.getString("config_json"), r.getString("created_at")));
         }
         return out;
-    }
-
-    public static long addTx(String network, String hash, String from, String to, String amount, String asset, String fee, String status, String error) throws SQLException {
-        return addTx(network, hash, from, to, amount, asset, fee, status, error, null);
-    }
-
-    public static long addTx(String network, String hash, String from, String to, String amount, String asset, String fee, String status, String error, Long jobId) throws SQLException {
-        try (var c = Database.connect(); var p = c.prepareStatement("INSERT INTO transactions(network_key,tx_hash,from_address,to_address,amount,asset,fee,status,error,job_id) VALUES(?,?,?,?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS)) {
-            if (jobId == null || jobId <= 0) p.setNull(10, java.sql.Types.INTEGER);
-            else p.setLong(10, jobId);
-            p.setString(1, network);
-            p.setString(2, hash);
-            p.setString(3, from);
-            p.setString(4, to);
-            p.setString(5, amount);
-            p.setString(6, asset);
-            p.setString(7, fee);
-            p.setString(8, status);
-            p.setString(9, error);
-            p.executeUpdate();
-            try (var k = p.getGeneratedKeys()) {
-                return k.next() ? k.getLong(1) : -1;
-            }
-        }
     }
 
     /**
@@ -481,10 +451,11 @@ public final class Repository {
                                            List<PlannedTransfer> plan, String config) throws SQLException {
         try (var c = Database.connect()) {
             c.setAutoCommit(false);
-            try (var job = c.prepareStatement("INSERT INTO simulation_jobs(network_key,status,recipient_count,config_json) VALUES(?,'RUNNING',?,?) RETURNING id")) {
+            try (var job = c.prepareStatement("INSERT INTO simulation_jobs(network_key,status,recipient_count,config_json) VALUES(?,?,?,?) RETURNING id")) {
                 job.setString(1, network);
-                job.setInt(2, plan.size());
-                job.setString(3, config);
+                job.setString(2, SimulationJobStatus.RUNNING.name());
+                job.setInt(3, plan.size());
+                job.setString(4, config);
                 long id;
                 try (var keys = job.executeQuery()) {
                     if (!keys.next()) throw new SQLException("Could not save simulation.");

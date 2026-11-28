@@ -1,6 +1,8 @@
 package dev.chainforge.ui;
 
+import dev.chainforge.core.TransactionDirection;
 import dev.chainforge.data.Repository;
+import dev.chainforge.evm.EvmAdapter;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
@@ -27,7 +29,7 @@ final class TransactionRowsView {
         List<Region> cards = new ArrayList<>();
         var selectedCard = new javafx.beans.property.SimpleObjectProperty<Region>();
         for (var tx : rows) {
-            boolean incoming = "IN".equals(tx.direction());
+            boolean incoming = tx.directionType() == TransactionDirection.IN;
             VBox card = new VBox(10);
             card.getStyleClass().add("transaction-card");
             if (selected != null && selected == tx.id()) {
@@ -74,7 +76,7 @@ final class TransactionRowsView {
         HBox header = new HBox(8, section("TRANSACTION DETAILS"), gap, dismiss);
         header.setAlignment(Pos.CENTER_LEFT);
 
-        boolean incoming = "IN".equals(tx.direction());
+        boolean incoming = tx.directionType() == TransactionDirection.IN;
         Label amount = new Label((incoming ? "+" : "") + safe(tx.amount()) + " " + txAssetLabel(tx, symbols));
         amount.getStyleClass().add("transaction-card-amount");
         amount.setWrapText(true);
@@ -85,8 +87,8 @@ final class TransactionRowsView {
                 transactionField("From", safe(tx.from()), true),
                 transactionField("To", recipientDisplay(safe(tx.to())), true));
         String asset = safe(tx.asset());
-        if (asset.toUpperCase(Locale.ROOT).startsWith("ERC20:"))
-            detail.getChildren().add(transactionField("Token contract", asset.substring(6).trim(), true));
+        if (EvmAdapter.isToken(asset))
+            detail.getChildren().add(transactionField("Token contract", EvmAdapter.tokenContract(asset), true));
         if (tx.hash() != null && !tx.hash().isBlank()) {
             detail.getChildren().add(transactionField("Transaction hash", tx.hash(), false));
             Button copy = new Button("Copy hash");
@@ -116,8 +118,8 @@ final class TransactionRowsView {
      */
     static String txAssetLabel(Repository.Tx t, Map<String, String> tokenSymbols) {
         String asset = safe(t.asset());
-        if (!asset.toUpperCase(Locale.ROOT).startsWith("ERC20:")) return asset;
-        String contract = asset.substring(asset.indexOf(':') + 1).trim();
+        if (!EvmAdapter.isToken(asset)) return asset;
+        String contract = EvmAdapter.tokenContract(asset);
         String sym = tokenSymbols.getOrDefault(t.network() + "|" + contract.toLowerCase(Locale.ROOT), t.tokenSymbol());
         return sym != null ? sym : "ERC20 · " + shortHash(contract);
     }
@@ -159,8 +161,8 @@ final class TransactionRowsView {
         });
         table.getColumns().addAll(List.of(
                 transactionBadgeColumn("Direction", 72, Repository.Tx::direction,
-                        value -> "IN".equals(value) ? "↓ IN" : "↑ OUT",
-                        value -> "IN".equals(value) ? "tx-dir-in" : "tx-dir-out"),
+                        value -> TransactionDirection.fromCode(value) == TransactionDirection.IN ? "↓ IN" : "↑ OUT",
+                        value -> TransactionDirection.fromCode(value) == TransactionDirection.IN ? "tx-dir-in" : "tx-dir-out"),
                 network, amount,
                 transactionBadgeColumn("Status", 89, t -> safe(t.status()),
                         value -> value.toUpperCase(Locale.ROOT), ViewSupport::statusStyle),

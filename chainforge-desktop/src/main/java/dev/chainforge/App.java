@@ -7,12 +7,14 @@ import javafx.scene.Scene;
 import javafx.stage.Stage;
 
 import java.io.IOException;
+import java.util.Objects;
 
 public class App extends Application {
+    @Override
     public void start(Stage stage) throws IOException {
         Database.initialize();
         Scene scene = new Scene(new MainView().build(), 1440, 900);
-        scene.getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
+        scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource("/styles.css"), "Missing styles.css").toExternalForm());
         stage.setTitle("ChainForge • Blockchain Test Studio");
         stage.setMinWidth(1120);
         stage.setMinHeight(720);

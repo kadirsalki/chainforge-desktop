@@ -3,12 +3,13 @@ package dev.chainforge.evm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.chainforge.core.ChainAdapter;
+import dev.chainforge.core.ChainFamily;
+import dev.chainforge.core.TransactionStatus;
 import org.web3j.abi.FunctionEncoder;
 import org.web3j.abi.FunctionReturnDecoder;
 import org.web3j.abi.TypeReference;
 import org.web3j.abi.datatypes.Address;
 import org.web3j.abi.datatypes.Function;
-import org.web3j.abi.datatypes.Type;
 import org.web3j.abi.datatypes.Utf8String;
 import org.web3j.abi.datatypes.generated.Uint256;
 import org.web3j.abi.datatypes.generated.Uint8;
@@ -19,6 +20,7 @@ import org.web3j.crypto.TransactionEncoder;
 import org.web3j.protocol.Web3j;
 import org.web3j.protocol.core.DefaultBlockParameter;
 import org.web3j.protocol.core.DefaultBlockParameterName;
+import org.web3j.protocol.core.JsonRpc2_0Web3j;
 import org.web3j.protocol.core.methods.request.EthFilter;
 import org.web3j.protocol.core.methods.request.Transaction;
 import org.web3j.protocol.core.methods.response.Log;
@@ -39,12 +41,20 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * EVM native coin and ERC-20 adapter for one configured network (Sepolia, Ethereum mainnet, ...).
  * Token asset syntax: ERC20:<contract-address>.
  */
 public final class EvmAdapter implements ChainAdapter {
+    public static final String TOKEN_ASSET_PREFIX = "ERC20:";
+    private static final int RECEIPT_TIMEOUT_SECONDS = 90;
+    private static final long RECEIPT_POLL_MILLIS = 1_500;
+    private static final long HISTORY_REQUEST_GAP_MILLIS = 300;
+    private static final String TOKEN_HISTORY_ACTION = "tokentx";
+    private static final Pattern ADDRESS_PATTERN = Pattern.compile("0x[0-9a-f]{40}", Pattern.CASE_INSENSITIVE);
+
     private static final BigInteger PLAIN_TRANSFER_GAS = BigInteger.valueOf(21_000);
     private static final BigInteger TOKEN_HISTORY_WINDOW = BigInteger.valueOf(1000);
     private static final String TRANSFER_TOPIC = Hash.sha3String("Transfer(address,address,uint256)");
@@ -71,18 +81,24 @@ public final class EvmAdapter implements ChainAdapter {
         return this;
     }
 
-    private Web3j client() {
-        return Web3j.build(new HttpService(rpc));
+    private RpcClient client() {
+        return new RpcClient(rpc);
+    }
+
+    private static final class RpcClient extends JsonRpc2_0Web3j {
+        private RpcClient(String rpc) {
+            super(new HttpService(rpc));
+        }
+
+        @Override
+        public void close() {
+            shutdown();
+        }
     }
 
     @Override
     public String family() {
-        return "EVM";
-    }
-
-    @Override
-    public String networkKey() {
-        return networkKey;
+        return ChainFamily.EVM.name();
     }
 
     public record TokenInfo(String contract, String symbol, int decimals, String name) {
@@ -90,34 +106,38 @@ public final class EvmAdapter implements ChainAdapter {
 
     public static String tokenAsset(String contract) {
         validateAddress(contract);
-        return "ERC20:" + contract;
+        return TOKEN_ASSET_PREFIX + contract;
     }
 
     public static boolean isToken(String asset) {
-        return asset != null && asset.toUpperCase().startsWith("ERC20:");
+        return asset != null && asset.regionMatches(true, 0, TOKEN_ASSET_PREFIX, 0, TOKEN_ASSET_PREFIX.length());
     }
 
     public static String tokenContract(String asset) {
         if (!isToken(asset)) throw new IllegalArgumentException("Not an ERC-20 asset");
-        return asset.substring(asset.indexOf(':') + 1).trim();
+        return asset.substring(TOKEN_ASSET_PREFIX.length()).trim();
+    }
+
+    public static boolean isInvalidAddress(String address) {
+        return address == null || !ADDRESS_PATTERN.matcher(address).matches();
     }
 
     private static void validateAddress(String a) {
-        if (a == null || !a.matches("(?i)^0x[0-9a-f]{40}$"))
+        if (isInvalidAddress(a))
             throw new IllegalArgumentException("Invalid ERC-20 contract address.");
     }
 
     public CompletableFuture<TokenInfo> tokenInfo(String contract) {
         return CompletableFuture.supplyAsync(() -> {
             validateAddress(contract);
-            try (Web3j w = client()) {
+            try (var w = client()) {
                 String name = callString(w, contract, "name");
                 String symbol = callString(w, contract, "symbol");
                 Function f = new Function("decimals", List.of(), List.of(new TypeReference<Uint8>() {
                 }));
-                List<Type> out = FunctionReturnDecoder.decode(w.ethCall(Transaction.createEthCallTransaction(null, contract, FunctionEncoder.encode(f)), DefaultBlockParameterName.LATEST).send().getValue(), f.getOutputParameters());
+                var out = FunctionReturnDecoder.decode(w.ethCall(Transaction.createEthCallTransaction(null, contract, FunctionEncoder.encode(f)), DefaultBlockParameterName.LATEST).send().getValue(), f.getOutputParameters());
                 if (out.isEmpty()) throw new IllegalStateException("Token contract did not return decimals().");
-                int decimals = ((BigInteger) out.get(0).getValue()).intValueExact();
+                int decimals = ((BigInteger) out.getFirst().getValue()).intValueExact();
                 if (decimals < 0 || decimals > 36)
                     throw new IllegalStateException("Unsupported token decimals: " + decimals);
                 return new TokenInfo(contract, symbol, decimals, name);
@@ -132,15 +152,15 @@ public final class EvmAdapter implements ChainAdapter {
         }));
         var response = w.ethCall(Transaction.createEthCallTransaction(null, contract, FunctionEncoder.encode(f)), DefaultBlockParameterName.LATEST).send();
         if (response.hasError()) throw new IllegalStateException(response.getError().getMessage());
-        List<Type> out = FunctionReturnDecoder.decode(response.getValue(), f.getOutputParameters());
+        var out = FunctionReturnDecoder.decode(response.getValue(), f.getOutputParameters());
         if (out.isEmpty()) throw new IllegalStateException("Contract did not return " + method + "().");
-        return String.valueOf(out.get(0).getValue());
+        return String.valueOf(out.getFirst().getValue());
     }
 
     @Override
     public CompletableFuture<String> getBalance(String address, String asset) {
         return CompletableFuture.supplyAsync(() -> {
-            try (Web3j w = client()) {
+            try (var w = client()) {
                 if (isToken(asset)) {
                     String contract = tokenContract(asset);
                     TokenInfo info = tokenInfo(contract).join();
@@ -148,9 +168,9 @@ public final class EvmAdapter implements ChainAdapter {
                     }));
                     var res = w.ethCall(Transaction.createEthCallTransaction(address, contract, FunctionEncoder.encode(f)), DefaultBlockParameterName.LATEST).send();
                     if (res.hasError()) throw new IllegalStateException(res.getError().getMessage());
-                    List<Type> out = FunctionReturnDecoder.decode(res.getValue(), f.getOutputParameters());
+                    var out = FunctionReturnDecoder.decode(res.getValue(), f.getOutputParameters());
                     if (out.isEmpty()) throw new IllegalStateException("balanceOf returned no value.");
-                    return new BigDecimal((BigInteger) out.get(0).getValue()).movePointLeft(info.decimals()).stripTrailingZeros().toPlainString();
+                    return new BigDecimal((BigInteger) out.getFirst().getValue()).movePointLeft(info.decimals()).stripTrailingZeros().toPlainString();
                 }
                 var b = w.ethGetBalance(address, DefaultBlockParameterName.LATEST).send();
                 return Convert.fromWei(new BigDecimal(b.getBalance()), Convert.Unit.ETHER).stripTrailingZeros().toPlainString();
@@ -170,7 +190,7 @@ public final class EvmAdapter implements ChainAdapter {
     public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset,
                                                       Consumer<String> onBroadcast) {
         return CompletableFuture.supplyAsync(() -> {
-            try (Web3j w = client()) {
+            try (var w = client()) {
                 Credentials credentials = Credentials.create(privateKey);
                 if (isToken(asset)) {
                     String contract = tokenContract(asset);
@@ -192,7 +212,7 @@ public final class EvmAdapter implements ChainAdapter {
     }
 
     private static void validateRecipient(String a) {
-        if (a == null || !a.matches("(?i)^0x[0-9a-f]{40}$"))
+        if (isInvalidAddress(a))
             throw new IllegalArgumentException("Invalid EVM address. Expected 0x followed by 40 hexadecimal characters.");
     }
 
@@ -200,7 +220,7 @@ public final class EvmAdapter implements ChainAdapter {
     }
 
     public BigDecimal estimateBatchFee(String sender, String asset, int decimals, List<FeeTarget> targets) throws Exception {
-        try (Web3j w = client()) {
+        try (var w = client()) {
             var rpcId = w.ethChainId().send();
             if (rpcId.hasError() || !BigInteger.valueOf(chainId).equals(rpcId.getChainId()))
                 throw new IllegalStateException("The RPC does not match the selected network.");
@@ -259,9 +279,9 @@ public final class EvmAdapter implements ChainAdapter {
             return awaitReceipt(w, hash, gasLimit);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new TransferResult(hash, "PENDING", null, "Receipt polling interrupted");
+            return new TransferResult(hash, TransactionStatus.PENDING.name(), null, "Receipt polling interrupted");
         } catch (Exception e) {
-            return new TransferResult(hash, "PENDING", null, "Receipt unavailable: " + root(e));
+            return new TransferResult(hash, TransactionStatus.PENDING.name(), null, "Receipt unavailable: " + root(e));
         }
     }
 
@@ -281,7 +301,7 @@ public final class EvmAdapter implements ChainAdapter {
     @Override
     public CompletableFuture<StatusResult> checkTransactionStatus(String hash) {
         return CompletableFuture.supplyAsync(() -> {
-            try (Web3j w = client()) {
+            try (var w = client()) {
                 var receiptResponse = w.ethGetTransactionReceipt(hash).send();
                 if (receiptResponse.hasError())
                     throw new IllegalStateException(receiptResponse.getError().getMessage());
@@ -299,14 +319,14 @@ public final class EvmAdapter implements ChainAdapter {
                         }
                         reason = failureReason(r.getGasUsed(), limit);
                     }
-                    return new StatusResult(r.isStatusOK() ? "CONFIRMED" : "FAILED",
+                    return new StatusResult(r.isStatusOK() ? TransactionStatus.CONFIRMED.name() : TransactionStatus.FAILED.name(),
                             r.getGasUsed() == null ? null : r.getGasUsed().toString() + " gas", reason);
                 }
                 var txResponse = w.ethGetTransactionByHash(hash).send();
                 if (txResponse.hasError()) throw new IllegalStateException(txResponse.getError().getMessage());
                 // A missing receipt is not proof of failure; keep it pending even if this RPC
                 // has not indexed the transaction yet.
-                return new StatusResult("PENDING", null, null);
+                return new StatusResult(TransactionStatus.PENDING.name(), null, null);
             } catch (Exception e) {
                 throw new RuntimeException("Could not query " + networkKey + " transaction status: " + root(e), e);
             }
@@ -314,18 +334,18 @@ public final class EvmAdapter implements ChainAdapter {
     }
 
     private TransferResult awaitReceipt(Web3j w, String hash, BigInteger gasLimit) throws Exception {
-        long deadline = System.currentTimeMillis() + 90_000;
+        long deadline = System.currentTimeMillis() + Duration.ofSeconds(RECEIPT_TIMEOUT_SECONDS).toMillis();
         while (System.currentTimeMillis() < deadline) {
             var r = w.ethGetTransactionReceipt(hash).send().getTransactionReceipt();
             if (r.isPresent()) {
                 var receipt = r.get();
                 String fee = receipt.getGasUsed() + " gas";
-                if (receipt.isStatusOK()) return new TransferResult(hash, "CONFIRMED", fee);
-                return new TransferResult(hash, "FAILED", fee, failureReason(receipt.getGasUsed(), gasLimit));
+                if (receipt.isStatusOK()) return new TransferResult(hash, TransactionStatus.CONFIRMED.name(), fee);
+                return new TransferResult(hash, TransactionStatus.FAILED.name(), fee, failureReason(receipt.getGasUsed(), gasLimit));
             }
-            Thread.sleep(1500);
+            Thread.sleep(RECEIPT_POLL_MILLIS);
         }
-        return new TransferResult(hash, "PENDING", "receipt not observed within 90 seconds");
+        return new TransferResult(hash, TransactionStatus.PENDING.name(), "receipt not observed within " + RECEIPT_TIMEOUT_SECONDS + " seconds");
     }
 
     /**
@@ -345,7 +365,7 @@ public final class EvmAdapter implements ChainAdapter {
     // ---- incoming history (Etherscan-compatible indexer) ----
 
     private JsonNode indexerQuery(String action, String address) throws Exception {
-        if (!"tokentx".equals(action) || (chainId != 1 && chainId != 11155111))
+        if (!TOKEN_HISTORY_ACTION.equals(action) || (chainId != 1 && chainId != 11155111))
             return indexerQuery(indexer, action, address);
         String fallback = chainId == 1 ? "https://eth.blockscout.com/api" : "https://eth-sepolia.blockscout.com/api";
 
@@ -401,11 +421,11 @@ public final class EvmAdapter implements ChainAdapter {
             return CompletableFuture.failedFuture(new IllegalStateException("No history API configured for " + networkKey));
         return CompletableFuture.supplyAsync(() -> {
             Map<String, IncomingTx> out = new LinkedHashMap<>();
-            for (String action : List.of("tokentx", "txlist", "txlistinternal")) {
+            for (String action : List.of(TOKEN_HISTORY_ACTION, "txlist", "txlistinternal")) {
                 try {
-                    if (!"tokentx".equals(action)) Thread.sleep(300);
+                    if (!TOKEN_HISTORY_ACTION.equals(action)) Thread.sleep(HISTORY_REQUEST_GAP_MILLIS);
                     for (JsonNode row : indexerQuery(action, address)) {
-                        IncomingTx tx = incomingTransfer(row, address, "tokentx".equals(action));
+                        IncomingTx tx = incomingTransfer(row, address, TOKEN_HISTORY_ACTION.equals(action));
                         if (tx == null) continue;
                         mergeTransfer(out, tx);
                     }
@@ -481,7 +501,7 @@ public final class EvmAdapter implements ChainAdapter {
         for (String address : wallets) recipients.put(address.toLowerCase(Locale.ROOT), address);
         Map<String, TokenInfo> contracts = new HashMap<>();
         for (TokenInfo token : tokens) contracts.put(token.contract().toLowerCase(Locale.ROOT), token);
-        try (Web3j w = client()) {
+        try (var w = client()) {
             var rpcId = w.ethChainId().send();
             if (rpcId.hasError() || !BigInteger.valueOf(chainId).equals(rpcId.getChainId()))
                 throw new IllegalStateException("The RPC does not match the selected network.");
@@ -507,7 +527,7 @@ public final class EvmAdapter implements ChainAdapter {
                 if (nativeTx.getValue().signum() > 0)
                     mergeTransfer(transfers, new IncomingTx(receipt.getTransactionHash(), receipt.getFrom(), to,
                             plain(Convert.fromWei(new BigDecimal(nativeTx.getValue()), Convert.Unit.ETHER)),
-                            NATIVE, "CONFIRMED", null, timestamp));
+                            NATIVE, TransactionStatus.CONFIRMED.name(), null, timestamp));
             }
             return List.copyOf(transfers.values());
         }
@@ -528,7 +548,7 @@ public final class EvmAdapter implements ChainAdapter {
         if (raw.signum() <= 0) return null;
         return new IncomingTx(log.getTransactionHash(), from, to,
                 plain(new BigDecimal(raw, token.decimals())), tokenAsset(token.contract()),
-                "CONFIRMED", null, null, token.symbol());
+                TransactionStatus.CONFIRMED.name(), null, null, token.symbol());
     }
 
     private static String blockTimestamp(Web3j w, String blockHash) throws Exception {
@@ -554,7 +574,7 @@ public final class EvmAdapter implements ChainAdapter {
         int decimals = 18;
         String symbol = null;
         if (token) {
-            if (!contract.matches("(?i)0x[0-9a-f]{40}") || contract.toLowerCase(Locale.ROOT).startsWith("0xffffffffffffffffffffffffffffffffffffff"))
+            if (isInvalidAddress(contract) || contract.toLowerCase(Locale.ROOT).startsWith("0xffffffffffffffffffffffffffffffffffffff"))
                 return null;
             JsonNode tokenDecimal = row.path("tokenDecimal");
             decimals = tokenDecimal.asInt(-1);
@@ -571,7 +591,7 @@ public final class EvmAdapter implements ChainAdapter {
         }
         if (raw.signum() <= 0) return null;
         return new IncomingTx(hash, from, address, plain(new BigDecimal(raw, decimals)),
-                token ? "ERC20:" + contract : NATIVE, "CONFIRMED", null,
+                token ? TOKEN_ASSET_PREFIX + contract : NATIVE, TransactionStatus.CONFIRMED.name(), null,
                 ChainAdapter.utc(row.path("timeStamp").asLong()), symbol);
     }
 }

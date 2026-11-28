@@ -6,7 +6,12 @@ import java.sql.*;
 
 public final class Database {
     private static final String DIR = System.getProperty("user.home") + "/.chainforge";
-    private static final String URL = "jdbc:sqlite:" + DIR + "/chainforge.db";
+    private static final Path DATABASE_PATH = Path.of(DIR, "chainforge.db");
+    private static final String URL = "jdbc:sqlite:" + DATABASE_PATH;
+
+    public static Path path() {
+        return DATABASE_PATH;
+    }
 
     public static Connection connect() throws SQLException {
         Connection c = DriverManager.getConnection(URL);
@@ -102,8 +107,13 @@ public final class Database {
                 s.execute("INSERT OR IGNORE INTO networks(name,family,network_key,chain_id,rpc_url,explorer_url,is_testnet,native_symbol) VALUES('Avalanche Fuji (C-Chain)','EVM','avalanche-fuji','43113','https://api.avax-test.network/ext/bc/C/rpc','https://testnet.snowtrace.io',1,'AVAX')");
                 s.execute("UPDATE networks SET native_symbol=CASE family WHEN 'SOLANA' THEN 'SOL' WHEN 'BITCOIN' THEN 'BTC' WHEN 'XRP' THEN 'XRP' ELSE 'ETH' END WHERE native_symbol IS NULL OR native_symbol=''");
                 s.execute("INSERT OR IGNORE INTO tokens(network_key,contract_address,symbol,name,decimals) VALUES('ethereum-sepolia','0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238','USDC','USD Coin (Sepolia)',6)");
-                s.execute("INSERT OR IGNORE INTO recipient_groups(name,network_key) SELECT 'Default',network_key FROM networks");
-                s.execute("UPDATE recipients SET group_id=(SELECT id FROM recipient_groups g WHERE g.network_key=recipients.network_key AND g.name='Default') WHERE group_id IS NULL");
+                try (var groups = c.prepareStatement("INSERT OR IGNORE INTO recipient_groups(name,network_key) SELECT ?,network_key FROM networks");
+                     var recipients = c.prepareStatement("UPDATE recipients SET group_id=(SELECT id FROM recipient_groups g WHERE g.network_key=recipients.network_key AND g.name=?) WHERE group_id IS NULL")) {
+                    groups.setString(1, Repository.DEFAULT_RECIPIENT_GROUP);
+                    groups.executeUpdate();
+                    recipients.setString(1, Repository.DEFAULT_RECIPIENT_GROUP);
+                    recipients.executeUpdate();
+                }
             }
         } catch (Exception e) {
             throw new IllegalStateException("SQLite initialization failed", e);

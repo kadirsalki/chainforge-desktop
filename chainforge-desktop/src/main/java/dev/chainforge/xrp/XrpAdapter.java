@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.primitives.UnsignedInteger;
 import com.google.common.primitives.UnsignedLong;
 import dev.chainforge.core.ChainAdapter;
+import dev.chainforge.core.ChainFamily;
+import dev.chainforge.core.TransactionStatus;
 import org.xrpl.xrpl4j.crypto.keys.KeyPair;
 import org.xrpl.xrpl4j.crypto.signing.SingleSignedTransaction;
 import org.xrpl.xrpl4j.crypto.signing.bc.BcSignatureService;
@@ -39,6 +41,8 @@ public final class XrpAdapter implements ChainAdapter {
      * The transaction can only be validated within this many ledgers (~4 s each), then it is dead for good.
      */
     private static final int LEDGER_WINDOW = 20;
+    private static final long CONFIRMATION_POLL_MILLIS = 2_000L;
+    private static final String SUCCESS_ENGINE_RESULT = "tesSUCCESS";
     private static final long CONFIRM_TIMEOUT_MS = 45_000;
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -64,16 +68,11 @@ public final class XrpAdapter implements ChainAdapter {
 
     @Override
     public String family() {
-        return "XRP";
-    }
-
-    @Override
-    public String networkKey() {
-        return networkKey;
+        return ChainFamily.XRP.name();
     }
 
     private static void requireXrp(String asset) {
-        if (!"XRP".equalsIgnoreCase(asset))
+        if (!ChainFamily.XRP.nativeSymbol().equalsIgnoreCase(asset))
             throw new IllegalArgumentException("Only native XRP is enabled. Issued currencies (trust lines) are not supported.");
     }
 
@@ -242,16 +241,16 @@ public final class XrpAdapter implements ChainAdapter {
                         s = statusOf(hash);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
-                        return new TransferResult(hash, "PENDING", fee + " drops", "Confirmation check interrupted");
+                        return new TransferResult(hash, TransactionStatus.PENDING.name(), fee + " drops", "Confirmation check interrupted");
                     } catch (Exception e) {
-                        return new TransferResult(hash, "PENDING", fee + " drops", "Confirmation unavailable: " + e.getMessage());
+                        return new TransferResult(hash, TransactionStatus.PENDING.name(), fee + " drops", "Confirmation unavailable: " + e.getMessage());
                     }
-                    if ("CONFIRMED".equals(s.status())) return new TransferResult(hash, "CONFIRMED", fee + " drops");
-                    if ("FAILED".equals(s.status()))
-                        return new TransferResult(hash, "FAILED", fee + " drops", s.error() + hint);
-                    Thread.sleep(2_000L);
+                    if (TransactionStatus.fromCode(s.status()) == TransactionStatus.CONFIRMED) return new TransferResult(hash, TransactionStatus.CONFIRMED.name(), fee + " drops");
+                    if (TransactionStatus.fromCode(s.status()) == TransactionStatus.FAILED)
+                        return new TransferResult(hash, TransactionStatus.FAILED.name(), fee + " drops", s.error() + hint);
+                    Thread.sleep(CONFIRMATION_POLL_MILLIS);
                 }
-                return new TransferResult(hash, "PENDING", fee + " drops");
+                return new TransferResult(hash, TransactionStatus.PENDING.name(), fee + " drops");
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -261,14 +260,14 @@ public final class XrpAdapter implements ChainAdapter {
     private StatusResult statusOf(String hash) throws Exception {
         JsonNode r = call("tx", obj().put("transaction", hash).put("binary", false));
         if (!"success".equals(r.path("status").asText())) {
-            if ("txnNotFound".equals(r.path("error").asText())) return new StatusResult("PENDING", null, null);
+            if ("txnNotFound".equals(r.path("error").asText())) return new StatusResult(TransactionStatus.PENDING.name(), null, null);
             throw new IllegalStateException("XRPL tx lookup failed: " + errorOf(r));
         }
-        if (!r.path("validated").asBoolean(false)) return new StatusResult("PENDING", null, null);
+        if (!r.path("validated").asBoolean(false)) return new StatusResult(TransactionStatus.PENDING.name(), null, null);
         String code = r.path("meta").path("TransactionResult").asText("");
         String fee = r.hasNonNull("Fee") ? r.get("Fee").asText() + " drops" : null;
-        if ("tesSUCCESS".equals(code)) return new StatusResult("CONFIRMED", fee, null);
-        return new StatusResult("FAILED", fee, "XRPL result " + code);
+        if (SUCCESS_ENGINE_RESULT.equals(code)) return new StatusResult(TransactionStatus.CONFIRMED.name(), fee, null);
+        return new StatusResult(TransactionStatus.FAILED.name(), fee, "XRPL result " + code);
     }
 
     @Override
@@ -288,7 +287,7 @@ public final class XrpAdapter implements ChainAdapter {
             try {
                 XrpKeys.validateAddress(address);
                 JsonNode r = call("account_tx", obj().put("account", address).put("ledger_index_min", -1).put("ledger_index_max", -1).put("limit", 50).put("forward", false));
-                if ("actNotFound".equals(r.path("error").asText())) return List.<IncomingTx>of(); // never funded
+                if ("actNotFound".equals(r.path("error").asText())) return List.of(); // never funded
                 if (!"success".equals(r.path("status").asText()))
                     throw new IllegalStateException("XRPL account_tx failed: " + errorOf(r));
                 List<IncomingTx> out = new ArrayList<>();
@@ -309,7 +308,7 @@ public final class XrpAdapter implements ChainAdapter {
                         to = XrpKeys.encode(address, tx.path("DestinationTag").asLong(), testnet);
                     long rippleTime = tx.path("date").asLong(e.path("date").asLong(0));
                     String ts = rippleTime > 0 ? ChainAdapter.utc(rippleTime + 946_684_800L) : null;
-                    out.add(new IncomingTx(hash, tx.path("Account").asText(), to, amount, "XRP", e.path("validated").asBoolean(true) ? "CONFIRMED" : "PENDING", null, ts));
+                    out.add(new IncomingTx(hash, tx.path("Account").asText(), to, amount, ChainFamily.XRP.nativeSymbol(), e.path("validated").asBoolean(true) ? TransactionStatus.CONFIRMED.name() : TransactionStatus.PENDING.name(), null, ts));
                 }
                 return out;
             } catch (Exception e) {

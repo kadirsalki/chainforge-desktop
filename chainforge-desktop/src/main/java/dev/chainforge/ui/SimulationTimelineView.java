@@ -1,5 +1,6 @@
 package dev.chainforge.ui;
 
+import dev.chainforge.core.TransactionStatus;
 import dev.chainforge.data.Repository;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -52,8 +53,8 @@ final class SimulationTimelineView {
         }
 
         boolean waiting() {
-            return switch (transaction().status().toUpperCase(Locale.ROOT)) {
-                case "SUBMITTING", "PENDING", "SUBMITTED", "UNKNOWN" -> true;
+            return switch (transaction().statusType()) {
+                case SUBMITTING, PENDING, SUBMITTED, UNKNOWN -> true;
                 default -> false;
             };
         }
@@ -104,7 +105,7 @@ final class SimulationTimelineView {
             showEmpty("Start or select a simulation to see transaction timing.");
             return;
         }
-        boolean bitcoinBatch = job.config() != null && List.of(job.config().split(";")).contains("bitcoinBatch=true");
+        boolean bitcoinBatch = SimulationConfig.isBitcoinBatch(job.config());
         if (previousBatch == bitcoinBatch && previous.equals(transfers) && scroll.isVisible()) {
             tick();
             return;
@@ -113,7 +114,7 @@ final class SimulationTimelineView {
         previousBatch = bitcoinBatch;
         List<Lane> lanes = lanes(transfers, bitcoinBatch);
         if (lanes.isEmpty()) {
-            boolean legacy = transfers.stream().anyMatch(t -> !"PLANNED".equals(t.transaction().status()));
+            boolean legacy = transfers.stream().anyMatch(t -> t.transaction().statusType() != TransactionStatus.PLANNED);
             showEmpty(legacy ? "Timing was not recorded for these transactions."
                     : "Timing appears when submission starts.");
             return;
@@ -198,9 +199,9 @@ final class SimulationTimelineView {
             var events = new ArrayList<Event>(3);
             addEvent(events, Stage.STARTED, first.submissionStartedAt());
             addEvent(events, Stage.BROADCAST, first.broadcastAt());
-            String status = first.transaction().status();
-            if ("FAILED".equalsIgnoreCase(status)) addEvent(events, Stage.FAILED, first.resolvedAt());
-            else if ("CONFIRMED".equalsIgnoreCase(status) || "SUCCESS".equalsIgnoreCase(status))
+            TransactionStatus status = first.transaction().statusType();
+            if (status == TransactionStatus.FAILED) addEvent(events, Stage.FAILED, first.resolvedAt());
+            else if (status.isConfirmed())
                 addEvent(events, Stage.CONFIRMED, first.resolvedAt());
             if (!events.isEmpty()) lanes.add(new Lane(List.copyOf(group), List.copyOf(events)));
         }
@@ -221,13 +222,13 @@ final class SimulationTimelineView {
     }
 
     private static String statusLabel(Repository.Tx tx, Lane lane) {
-        return switch (tx.status().toUpperCase(Locale.ROOT)) {
-            case "SUBMITTING" -> lane.events().stream().anyMatch(e -> e.stage() == Stage.BROADCAST)
+        return switch (tx.statusType()) {
+            case SUBMITTING -> lane.events().stream().anyMatch(e -> e.stage() == Stage.BROADCAST)
                     ? "Awaiting confirmation" : "Submitting";
-            case "PENDING", "SUBMITTED" -> "Awaiting confirmation";
-            case "CONFIRMED", "SUCCESS" -> "Confirmed";
-            case "UNKNOWN" -> "Needs review";
-            case "FAILED" -> "Failed";
+            case PENDING, SUBMITTED -> "Awaiting confirmation";
+            case CONFIRMED, SUCCESS -> "Confirmed";
+            case UNKNOWN -> "Needs review";
+            case FAILED -> "Failed";
             default -> tx.status();
         };
     }

@@ -2,6 +2,8 @@ package dev.chainforge.ui;
 
 import dev.chainforge.bitcoin.BitcoinAdapter;
 import dev.chainforge.core.ChainAdapter;
+import dev.chainforge.core.ChainFamily;
+import dev.chainforge.core.TransactionStatus;
 import dev.chainforge.data.Repository;
 import dev.chainforge.evm.EvmAdapter;
 import dev.chainforge.solana.SolanaAdapter;
@@ -41,13 +43,8 @@ final class SimulationPreflight {
         boolean token = adapter instanceof EvmAdapter && EvmAdapter.isToken(asset);
         if (!token && !nativeAsset.equalsIgnoreCase(asset))
             throw new IllegalArgumentException("Select a supported asset.");
-        int decimals = switch (adapter.family().toUpperCase(Locale.ROOT)) {
-            case "EVM" ->
-                    token ? ((EvmAdapter) adapter).tokenInfo(EvmAdapter.tokenContract(asset)).join().decimals() : 18;
-            case "SOLANA" -> 9;
-            case "XRP" -> 6;
-            default -> 8;
-        };
+        int decimals = token ? ((EvmAdapter) adapter).tokenInfo(EvmAdapter.tokenContract(asset)).join().decimals()
+                : ChainFamily.fromCode(adapter.family()).nativeDecimals();
         var transfers = new ArrayList<Repository.PlannedTransfer>();
         if (retryRows.isEmpty()) {
             var minUnits = amountUnits(low, decimals);
@@ -63,8 +60,8 @@ final class SimulationPreflight {
             }
         } else {
             for (var row : retryRows) {
-                if (!"PLANNED".equals(row.status())
-                        && !"FAILED".equalsIgnoreCase(adapter.checkTransactionStatus(row.hash()).join().status()))
+                if (row.statusType() != TransactionStatus.PLANNED
+                        && TransactionStatus.fromCode(adapter.checkTransactionStatus(row.hash()).join().status()) != TransactionStatus.FAILED)
                     throw new IllegalStateException("Could not verify the previous failure for " + row.to() + ".");
                 var amount = new BigDecimal(row.amount());
                 amountUnits(amount, decimals);
@@ -75,9 +72,9 @@ final class SimulationPreflight {
         BigDecimal total = BigDecimal.ZERO;
         for (var transfer : transfers) {
             String address = simulationDestination(latest, transfer.address());
-            String canonical = switch (latest.family().toUpperCase(Locale.ROOT)) {
-                case "EVM" -> address.toLowerCase(Locale.ROOT);
-                case "XRP" -> recipientDisplay(address);
+            String canonical = switch (latest.familyType()) {
+                case EVM -> address.toLowerCase(Locale.ROOT);
+                case XRP -> recipientDisplay(address);
                 default -> address;
             };
             if (!addresses.add(canonical))
@@ -119,7 +116,7 @@ final class SimulationPreflight {
     }
 
     static String simulationDestination(Repository.Network network, String stored) {
-        if ("XRP".equalsIgnoreCase(network.family()) && stored.contains(" · tag ")) {
+        if (network.familyType() == ChainFamily.XRP && stored.contains(" · tag ")) {
             String[] original = stored.split(" · tag ", 2);
             return storedRecipient(network, original[0], original[1]);
         }

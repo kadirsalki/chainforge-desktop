@@ -1,6 +1,7 @@
 package dev.chainforge.ui;
 
 import dev.chainforge.bitcoin.BitcoinKeys;
+import dev.chainforge.core.ChainFamily;
 import dev.chainforge.data.Repository;
 import dev.chainforge.evm.EvmAdapter;
 import dev.chainforge.security.WalletVault;
@@ -50,7 +51,7 @@ final class WalletsView {
         addToken.setOnAction(e -> addTrackedToken());
         Button refreshPortfolio = new Button("↻ Refresh portfolio");
         refreshPortfolio.getStyleClass().add("secondary");
-        refreshPortfolio.setOnAction(e -> app.showPage("Wallets"));
+        refreshPortfolio.setOnAction(e -> app.showPage(Page.WALLETS));
         FlowPane actions = new FlowPane(8, 8, create, importKey, addToken, refreshPortfolio);
         actions.setAlignment(Pos.CENTER_LEFT);
         VBox cards = new VBox(14);
@@ -112,11 +113,11 @@ final class WalletsView {
                 tokenCard.getStyleClass().add("balance-tile");
                 tokenCard.setMaxHeight(Double.MAX_VALUE);
                 tokenCard.getChildren().add(muted("TRACKED TOKENS"));
-                if ("BITCOIN".equalsIgnoreCase(w.family())) {
+                if (ChainFamily.fromCode(w.family()) == ChainFamily.BITCOIN) {
                     tokenCard.getChildren().add(muted("Native BTC only · no token catalogue"));
-                } else if ("XRP".equalsIgnoreCase(w.family())) {
+                } else if (ChainFamily.fromCode(w.family()) == ChainFamily.XRP) {
                     tokenCard.getChildren().add(muted("Native XRP only · issued currencies (trust lines) not enabled"));
-                } else if ("SOLANA".equalsIgnoreCase(w.family())) {
+                } else if (ChainFamily.fromCode(w.family()) == ChainFamily.SOLANA) {
                     tokenCard.getChildren().add(muted("SPL token discovery not enabled"));
                 } else {
                     VBox tokenLines = new VBox(5);
@@ -130,7 +131,7 @@ final class WalletsView {
                                 loaders.add(() -> {
                                     line.setText(t.symbol() + " (" + net.name() + ")  ·  loading…");
                                     try {
-                                        app.adapterFor(net).getBalance(w.address(), "ERC20:" + t.contract())
+                                        app.adapterFor(net).getBalance(w.address(), EvmAdapter.TOKEN_ASSET_PREFIX + t.contract())
                                                 .whenComplete((val, err) -> Platform.runLater(() -> line.setText(err == null ? t.symbol() + " (" + net.name() + ")  ·  " + val : t.symbol() + " (" + net.name() + ")  ·  unavailable")));
                                     } catch (Exception ex) {
                                         line.setText(t.symbol() + " (" + net.name() + ")  ·  unavailable");
@@ -166,7 +167,7 @@ final class WalletsView {
                         try {
                             Repository.deleteWallet(w.id());
                             app.forgetKey(w.id());
-                            app.showPage("Wallets");
+                            app.showPage(Page.WALLETS);
                         } catch (Exception ex) {
                             app.error(rootMessage(ex));
                         }
@@ -201,7 +202,7 @@ final class WalletsView {
 
     private void addTrackedToken() {
         try {
-            var evmNets = Repository.networks().stream().filter(x -> x.enabled() && "EVM".equalsIgnoreCase(x.family())).toList();
+            var evmNets = Repository.networks().stream().filter(x -> x.enabled() && x.familyType() == ChainFamily.EVM).toList();
             if (evmNets.isEmpty()) {
                 app.error("No active EVM network. Enable one in Networks first.");
                 return;
@@ -229,7 +230,7 @@ final class WalletsView {
                 if (app.confirm("Verify token", "Network: " + net.name() + (net.testnet() ? "" : "  (MAINNET — real funds)") + "\nName: " + meta.name() + "\nSymbol: " + meta.symbol() + "\nDecimals: " + meta.decimals() + "\nContract: " + meta.contract() + "\n\nAdd this token to your tracked assets?")) {
                     try {
                         Repository.saveToken(net.key(), meta.contract(), meta.symbol(), meta.name(), meta.decimals());
-                        app.showPage("Wallets");
+                        app.showPage(Page.WALLETS);
                     } catch (Exception ex) {
                         app.error(rootMessage(ex));
                     }
@@ -253,8 +254,8 @@ final class WalletsView {
             String pk = Numeric.toHexStringNoPrefix(pair.getPrivateKey());
             Credentials c = Credentials.create(pk);
             var sealed = WalletVault.seal(pass.toCharArray(), pk.getBytes(StandardCharsets.UTF_8));
-            Repository.addWallet(name, "EVM", c.getAddress(), sealed.ciphertext(), sealed.salt());
-            app.showPage("Wallets");
+            Repository.addWallet(name, ChainFamily.EVM.name(), c.getAddress(), sealed.ciphertext(), sealed.salt());
+            app.showPage(Page.WALLETS);
             app.alert("Wallet created", "Address:\n" + c.getAddress() + "\n\nThe same address works on every EVM network (Sepolia, Avalanche Fuji, Ethereum Mainnet, ...). Fund it with test coins from a faucet for testnets (Sepolia ETH, Fuji AVAX); mainnets need real funds. The private key is encrypted in the local database.");
         } catch (Exception e) {
             app.error(rootMessage(e));
@@ -275,8 +276,8 @@ final class WalletsView {
                 return;
             }
             var sealed = WalletVault.seal(pass.toCharArray(), pk.getBytes(StandardCharsets.UTF_8));
-            Repository.addWallet(name, "EVM", c.getAddress(), sealed.ciphertext(), sealed.salt());
-            app.showPage("Wallets");
+            Repository.addWallet(name, ChainFamily.EVM.name(), c.getAddress(), sealed.ciphertext(), sealed.salt());
+            app.showPage(Page.WALLETS);
             app.alert("Imported", "Wallet address:\n" + c.getAddress());
         } catch (Exception e) {
             app.error("Invalid key or duplicate wallet. " + rootMessage(e));
@@ -318,8 +319,8 @@ final class WalletsView {
             String wif = BitcoinKeys.toWif(key, net);
             String address = BitcoinKeys.address(key, net);
             var sealed = WalletVault.seal(pass.toCharArray(), wif.getBytes(StandardCharsets.UTF_8));
-            Repository.addWallet(name, "BITCOIN", address, sealed.ciphertext(), sealed.salt());
-            app.showPage("Wallets");
+            Repository.addWallet(name, ChainFamily.BITCOIN.name(), address, sealed.ciphertext(), sealed.salt());
+            app.showPage(Page.WALLETS);
             app.alert("Bitcoin " + BitcoinKeys.label(net) + " wallet created", BitcoinKeys.label(net) + " address (native SegWit):\n" + address + "\n\n" + (net == org.bitcoinj.base.BitcoinNetwork.MAINNET ? "This is a MAINNET wallet: anything sent here is real Bitcoin. Back up access to this database and your vault password — there is no recovery." : "Fund it with Testnet BTC from a faucet.") + " The WIF private key is encrypted in the local database.");
         } catch (Exception e) {
             app.error(rootMessage(e));
@@ -343,8 +344,8 @@ final class WalletsView {
                 return;
             }
             var sealed = WalletVault.seal(pass.toCharArray(), wif.getBytes(StandardCharsets.UTF_8));
-            Repository.addWallet(name, "BITCOIN", address, sealed.ciphertext(), sealed.salt());
-            app.showPage("Wallets");
+            Repository.addWallet(name, ChainFamily.BITCOIN.name(), address, sealed.ciphertext(), sealed.salt());
+            app.showPage(Page.WALLETS);
             app.alert("Imported", "Bitcoin " + BitcoinKeys.label(parsed.network()) + " address:\n" + address);
         } catch (Exception e) {
             app.error("Invalid Bitcoin key or duplicate wallet. " + rootMessage(e));
@@ -362,8 +363,8 @@ final class WalletsView {
             }
             var g = XrpKeys.generate();
             var sealed = WalletVault.seal(pass.toCharArray(), g.seed().getBytes(StandardCharsets.UTF_8));
-            Repository.addWallet(name, "XRP", g.address(), sealed.ciphertext(), sealed.salt());
-            app.showPage("Wallets");
+            Repository.addWallet(name, ChainFamily.XRP.name(), g.address(), sealed.ciphertext(), sealed.salt());
+            app.showPage(Page.WALLETS);
             app.alert("XRP wallet created", "Classic address:\n" + g.address() + "\n\nThe same address works on the XRPL Testnet and Mainnet. A new XRPL account only exists after it receives at least the base reserve (1 XRP); on the testnet use the XRP Testnet Faucet (xrpl.org/resources/dev-tools/xrp-faucets). The family seed is encrypted in the local database — keep your vault password safe, there is no recovery.");
         } catch (Exception e) {
             app.error(rootMessage(e));
@@ -383,8 +384,8 @@ final class WalletsView {
                 return;
             }
             var sealed = WalletVault.seal(pass.toCharArray(), seed.getBytes(StandardCharsets.UTF_8));
-            Repository.addWallet(name, "XRP", address, sealed.ciphertext(), sealed.salt());
-            app.showPage("Wallets");
+            Repository.addWallet(name, ChainFamily.XRP.name(), address, sealed.ciphertext(), sealed.salt());
+            app.showPage(Page.WALLETS);
             app.alert("Imported", "XRP address:\n" + address);
         } catch (Exception e) {
             app.error("Invalid XRP seed or duplicate wallet. " + rootMessage(e));
@@ -405,9 +406,9 @@ final class WalletsView {
             String encoded = SolanaKeys.encode(secret);
             String address = account.getPublicKey().toBase58();
             var sealed = WalletVault.seal(pass.toCharArray(), encoded.getBytes(StandardCharsets.UTF_8));
-            Repository.addWallet(name, "SOLANA", address, sealed.ciphertext(), sealed.salt());
+            Repository.addWallet(name, ChainFamily.SOLANA.name(), address, sealed.ciphertext(), sealed.salt());
             Arrays.fill(secret, (byte) 0);
-            app.showPage("Wallets");
+            app.showPage(Page.WALLETS);
             app.alert("Solana wallet created", "Address:\n" + address + "\n\nFund this wallet with Devnet SOL. The 64-byte keypair is encrypted locally.");
         } catch (Exception e) {
             app.error(rootMessage(e));
@@ -431,9 +432,9 @@ final class WalletsView {
                 return;
             }
             var sealed = WalletVault.seal(pass.toCharArray(), encoded.getBytes(StandardCharsets.UTF_8));
-            Repository.addWallet(name, "SOLANA", address, sealed.ciphertext(), sealed.salt());
+            Repository.addWallet(name, ChainFamily.SOLANA.name(), address, sealed.ciphertext(), sealed.salt());
             Arrays.fill(secret, (byte) 0);
-            app.showPage("Wallets");
+            app.showPage(Page.WALLETS);
             app.alert("Imported", "Solana address:\n" + address);
         } catch (Exception e) {
             app.error("Invalid Solana keypair or duplicate wallet. " + rootMessage(e));

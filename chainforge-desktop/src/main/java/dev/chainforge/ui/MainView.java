@@ -17,8 +17,8 @@ public final class MainView {
     private final BorderPane root = new BorderPane();
     private static final String LIGHT_STYLES = Objects.requireNonNull(MainView.class.getResource("/theme-light.css")).toExternalForm();
     private final Appearance appearance = new Appearance(this::applyLightTheme);
-    private final Map<String, Button> navigation = new LinkedHashMap<>();
-    private String currentPage = "Overview";
+    private final Map<Page, Button> navigation = new EnumMap<>(Page.class);
+    private Page currentPage = Page.OVERVIEW;
     private final Map<Long, String> unlockedKeys = new HashMap<>();
     private final AdapterFactory adapters = new AdapterFactory();
     private Label statusLabel;
@@ -36,7 +36,7 @@ public final class MainView {
         appearance.apply();
         root.setLeft(sidebar());
         root.setTop(topbar());
-        showPage("Overview");
+        showPage(Page.OVERVIEW);
         return root;
     }
 
@@ -59,28 +59,16 @@ public final class MainView {
         Label cap = new Label("WORKSPACE");
         cap.getStyleClass().add("caption");
         VBox nav = new VBox(5);
-        for (String x : new String[]{"Overview", "Wallets", "Networks", "Recipients", "Transactions", "Simulations", "Settings"}) {
-            Button b = new Button(icon(x) + "   " + x);
+        for (Page page : Page.values()) {
+            Button b = new Button(page.menuText());
             b.getStyleClass().add("nav");
             b.setMaxWidth(Double.MAX_VALUE);
-            navigation.put(x, b);
-            b.setOnAction(e -> showPage(x));
+            navigation.put(page, b);
+            b.setOnAction(e -> showPage(page));
             nav.getChildren().add(b);
         }
         s.getChildren().addAll(brand, new Separator(), cap, nav, simulations.sidebarMonitor());
         return s;
-    }
-
-    private String icon(String p) {
-        return switch (p) {
-            case "Overview" -> "◫";
-            case "Wallets" -> "▣";
-            case "Networks" -> "◎";
-            case "Recipients" -> "⇢";
-            case "Transactions" -> "≋";
-            case "Simulations" -> "◷";
-            default -> "⚙";
-        };
     }
 
     private HBox topbar() {
@@ -102,29 +90,29 @@ public final class MainView {
         return h;
     }
 
-    void showPage(String p) {
-        if (!"Transactions".equals(p)) transactions.onExit();
-        if (!"Simulations".equals(p)) simulations.onExit();
+    void showPage(Page p) {
+        if (p != Page.TRANSACTIONS) transactions.onExit();
+        if (p != Page.SIMULATIONS) simulations.onExit();
         else simulations.onEnter();
         currentPage = p;
         navigation.forEach((page, button) -> {
             button.getStyleClass().remove("active");
-            if (page.equals(p)) button.getStyleClass().add("active");
+            if (page == p) button.getStyleClass().add("active");
         });
         Parent content = switch (p) {
-            case "Overview" -> overview.build();
-            case "Wallets" -> wallets.build();
-            case "Networks" -> networks.build();
-            case "Recipients" -> recipients.build();
-            case "Transactions" -> transactions.build();
-            case "Simulations" -> simulations.build();
-            default -> settings.build();
+            case OVERVIEW -> overview.build();
+            case WALLETS -> wallets.build();
+            case NETWORKS -> networks.build();
+            case RECIPIENTS -> recipients.build();
+            case TRANSACTIONS -> transactions.build();
+            case SIMULATIONS -> simulations.build();
+            case SETTINGS -> settings.build();
         };
         ScrollPane scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         scroll.getStyleClass().add("page-scroll");
-        if ("Simulations".equals(p)) {
+        if (p == Page.SIMULATIONS) {
             scroll.setMinHeight(0);
             VBox workspace = new VBox(scroll, simulations.actionBar());
             VBox.setVgrow(scroll, Priority.ALWAYS);
@@ -205,8 +193,8 @@ public final class MainView {
         return appearance;
     }
 
-    boolean isCurrentPage(String page) {
-        return page.equals(currentPage);
+    boolean isCurrentPage(Page page) {
+        return page == currentPage;
     }
 
     Node contentView() {

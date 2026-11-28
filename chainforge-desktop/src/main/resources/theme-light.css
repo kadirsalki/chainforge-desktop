@@ -17,7 +17,7 @@
     -fx-background-color: #fff;
     -fx-border-color: #dce3ee;
 }
-.panel, .stat, .network, .network-card, .recipient-card, .transaction-card {
+.panel, .stat, .network-card, .recipient-card, .transaction-card {
     -fx-background-color: #fff;
     -fx-border-color: #dce3ee;
     -fx-effect: null;
@@ -28,21 +28,21 @@
 }
 .separator *.line { -fx-border-color: #dce3ee; }
 
-.label, .brand, .hero, .section, .empty, .stat-value, .balance, .balance-value,
-.wallet-name, .network-card-title, .metric-value, .transaction-amount, .page-title {
+.label, .brand, .hero, .section, .stat-value, .balance-value,
+.wallet-name, .network-card-title, .metric-value, .transaction-amount{
     -fx-text-fill: #17243b;
 }
-.muted, .caption, .foot, .panel-label, .network-eyebrow, .network-detail-label, .network-detail-value {
+.muted, .caption, .panel-label, .network-eyebrow, .network-detail-label, .network-detail-value {
     -fx-text-fill: #465872;
 }
 .nav { -fx-text-fill: #465872; }
-.nav:hover, .quick:hover { -fx-background-color: #e7edf7; -fx-text-fill: #17243b; }
+.nav:hover{ -fx-background-color: #e7edf7; -fx-text-fill: #17243b; }
 .nav.active, .network-glyph { -fx-background-color: #e3e9ff; -fx-text-fill: #283f9c; }
 .mark, .primary, .action-menu.primary > .label { -fx-text-fill: white; }
 .mark { -fx-background-color: linear-gradient(to bottom right, #465bc5, #7452cf); }
 .primary, .dialog-pane .button:default { -fx-background-color: #465bc5; -fx-border-color: #465bc5; }
 .primary:hover, .dialog-pane .button:default:hover { -fx-background-color: #374ba8; }
-.secondary, .quick, .dialog-pane .button {
+.secondary, .dialog-pane .button {
     -fx-background-color: #edf1f8;
     -fx-border-color: #cbd6e7;
     -fx-text-fill: #263651;
@@ -75,16 +75,14 @@
 .filter-toggle:selected, .tx-direction-switch .filter-toggle:selected {
     -fx-background-color: #465bc5;
     -fx-text-fill: white;
-}
-
-.pill, .monitor-pill, .tx-status-success, .network-state-active {
+} .monitor-pill, .tx-status-success, .network-state-active {
     -fx-background-color: #def4eb;
     -fx-text-fill: #116147;
 }
 .status-pill { -fx-background-color: #e4eaff; -fx-text-fill: #3047a9; }
 .tx-status-failed { -fx-background-color: #fae7ea; -fx-text-fill: #972b3f; }
 .tx-status-pending { -fx-background-color: #fff0cd; -fx-text-fill: #754700; }
-.text-success, .transaction-amount-in, .polling-indicator { -fx-text-fill: #116147; }
+.text-success, .polling-indicator { -fx-text-fill: #116147; }
 .text-warning { -fx-text-fill: #754700; }
 .monitor-progress .track { -fx-background-color: #dce3ee; }
 

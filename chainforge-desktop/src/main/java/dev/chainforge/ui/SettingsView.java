@@ -1,5 +1,6 @@
 package dev.chainforge.ui;
 
+import dev.chainforge.data.Database;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
@@ -33,7 +34,7 @@ final class SettingsView {
             app.alert("Vault locked", "All decrypted private keys were cleared from memory.");
         }));
         VBox db = panel();
-        db.getChildren().addAll(section("LOCAL DATA"), muted("SQLite database: " + System.getProperty("user.home") + "/.chainforge/chainforge.db"), muted("Wallets, recipients, network definitions and transaction history remain on this device."));
+        db.getChildren().addAll(section("LOCAL DATA"), muted("SQLite database: " + Database.path()), muted("Wallets, recipients, network definitions and transaction history remain on this device."));
         VBox safety = panel();
         safety.getChildren().addAll(section("NETWORK SAFETY"), muted("Testnets are enabled by default. Mainnet networks (real funds) are disabled until you enable them in Networks and confirm by typing. Only import keys you control, and start with small amounts."), muted("Never share your vault password, private key or seed phrase."));
         for (VBox card : List.of(vault, db, safety)) {

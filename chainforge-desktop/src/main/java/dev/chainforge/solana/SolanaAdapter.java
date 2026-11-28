@@ -3,6 +3,8 @@ package dev.chainforge.solana;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.chainforge.core.ChainAdapter;
+import dev.chainforge.core.ChainFamily;
+import dev.chainforge.core.TransactionStatus;
 import org.p2p.solanaj.core.Account;
 import org.p2p.solanaj.core.PublicKey;
 import org.p2p.solanaj.core.Transaction;
@@ -27,18 +29,19 @@ import java.util.function.Consumer;
  * Native SOL transfers on one configured Solana network (devnet, mainnet-beta, ...). Private key is a Base58-encoded 64-byte keypair.
  */
 public final class SolanaAdapter implements ChainAdapter {
+    private static final long CONFIRMATION_TIMEOUT_MILLIS = 45_000L;
+    private static final long CONFIRMATION_POLL_MILLIS = 1_000L;
+    private static final long HISTORY_REQUEST_GAP_MILLIS = 250;
     private static final long LAMPORTS_PER_SOL = 1_000_000_000L;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10)).build();
 
-    private final String networkKey;
     private final String rpc;
 
     public SolanaAdapter(String networkKey, String rpc) {
         if (rpc == null || rpc.isBlank())
             throw new IllegalArgumentException("Solana RPC URL is empty for " + networkKey);
-        this.networkKey = networkKey;
         this.rpc = rpc.trim();
     }
 
@@ -80,39 +83,34 @@ public final class SolanaAdapter implements ChainAdapter {
     }
 
     private StatusResult toStatusResult(JsonNode status) {
-        if (status == null) return new StatusResult("PENDING", null, null);
+        if (status == null) return new StatusResult(TransactionStatus.PENDING.name(), null, null);
         JsonNode err = status.get("err");
         if (err != null && !err.isNull()) {
-            return new StatusResult("FAILED", null, "Solana on-chain error: " + err);
+            return new StatusResult(TransactionStatus.FAILED.name(), null, "Solana on-chain error: " + err);
         }
         String confirmation = status.path("confirmationStatus").asText("");
         if ("confirmed".equalsIgnoreCase(confirmation) || "finalized".equalsIgnoreCase(confirmation)) {
-            return new StatusResult("CONFIRMED", null, null);
+            return new StatusResult(TransactionStatus.CONFIRMED.name(), null, null);
         }
         // Older RPC nodes may omit confirmationStatus. A present slot with
         // confirmations=null represents a rooted/finalized transaction.
         if (confirmation.isBlank() && status.has("slot")
                 && status.has("confirmations") && status.get("confirmations").isNull()) {
-            return new StatusResult("CONFIRMED", null, null);
+            return new StatusResult(TransactionStatus.CONFIRMED.name(), null, null);
         }
-        return new StatusResult("PENDING", null, null);
+        return new StatusResult(TransactionStatus.PENDING.name(), null, null);
     }
 
     @Override
     public String family() {
-        return "SOLANA";
-    }
-
-    @Override
-    public String networkKey() {
-        return networkKey;
+        return ChainFamily.SOLANA.name();
     }
 
     @Override
     public CompletableFuture<String> getBalance(String address, String asset) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                if (!"SOL".equalsIgnoreCase(asset))
+                if (!ChainFamily.SOLANA.nativeSymbol().equalsIgnoreCase(asset))
                     throw new IllegalArgumentException("Only native SOL is enabled.");
                 long lamports = client().getApi().getBalance(new PublicKey(address));
                 return BigDecimal.valueOf(lamports).divide(BigDecimal.valueOf(LAMPORTS_PER_SOL), 9, RoundingMode.DOWN).stripTrailingZeros().toPlainString();
@@ -144,7 +142,7 @@ public final class SolanaAdapter implements ChainAdapter {
                                                       Consumer<String> onBroadcast) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                if (!"SOL".equalsIgnoreCase(asset))
+                if (!ChainFamily.SOLANA.nativeSymbol().equalsIgnoreCase(asset))
                     throw new IllegalArgumentException("Only native SOL is enabled.");
                 long lamports = amount.multiply(BigDecimal.valueOf(LAMPORTS_PER_SOL)).setScale(0, RoundingMode.DOWN).longValueExact();
                 if (lamports <= 0) throw new IllegalArgumentException("Amount is below one lamport.");
@@ -156,26 +154,26 @@ public final class SolanaAdapter implements ChainAdapter {
                 String signature = rpc.getApi().sendTransaction(tx, signer);
                 if (signature != null && !signature.isBlank()) onBroadcast.accept(signature);
                 // Poll the canonical signature-status RPC. Never mark a submitted tx as confirmed by assumption.
-                long deadline = System.currentTimeMillis() + 45_000L;
+                long deadline = System.currentTimeMillis() + CONFIRMATION_TIMEOUT_MILLIS;
                 while (System.currentTimeMillis() < deadline) {
                     StatusResult status;
                     try {
                         status = toStatusResult(querySignatureStatus(signature));
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
-                        return new TransferResult(signature, "PENDING", null, "Confirmation check interrupted");
+                        return new TransferResult(signature, TransactionStatus.PENDING.name(), null, "Confirmation check interrupted");
                     } catch (Exception e) {
-                        return new TransferResult(signature, "PENDING", null, "Confirmation unavailable: " + e.getMessage());
+                        return new TransferResult(signature, TransactionStatus.PENDING.name(), null, "Confirmation unavailable: " + e.getMessage());
                     }
-                    if ("FAILED".equals(status.status())) {
-                        return new TransferResult(signature, "FAILED", status.fee(), status.error());
+                    if (TransactionStatus.fromCode(status.status()) == TransactionStatus.FAILED) {
+                        return new TransferResult(signature, TransactionStatus.FAILED.name(), status.fee(), status.error());
                     }
-                    if ("CONFIRMED".equals(status.status())) {
-                        return new TransferResult(signature, "CONFIRMED", "network fee (lamports)");
+                    if (TransactionStatus.fromCode(status.status()) == TransactionStatus.CONFIRMED) {
+                        return new TransferResult(signature, TransactionStatus.CONFIRMED.name(), "network fee (lamports)");
                     }
-                    Thread.sleep(1_000L);
+                    Thread.sleep(CONFIRMATION_POLL_MILLIS);
                 }
-                return new TransferResult(signature, "PENDING", "confirmation not yet observed");
+                return new TransferResult(signature, TransactionStatus.PENDING.name(), "confirmation not yet observed");
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -230,7 +228,7 @@ public final class SolanaAdapter implements ChainAdapter {
                 for (JsonNode s : sigs) {
                     String sig = s.path("signature").asText();
                     if (knownHashes.contains(sig) || (s.hasNonNull("err"))) continue;
-                    Thread.sleep(250); // public RPC nodes rate-limit bursts
+                    Thread.sleep(HISTORY_REQUEST_GAP_MILLIS); // public RPC nodes rate-limit bursts
                     JsonNode tx = rpcCall("getTransaction", List.of(sig, Map.of("encoding", "jsonParsed", "maxSupportedTransactionVersion", 0)));
                     if (tx.isNull() || tx.path("meta").path("err").isObject()) continue;
                     JsonNode keys = tx.path("transaction").path("message").path("accountKeys");
@@ -246,7 +244,7 @@ public final class SolanaAdapter implements ChainAdapter {
                     if (delta <= 0) continue;
                     String amount = BigDecimal.valueOf(delta).divide(BigDecimal.valueOf(LAMPORTS_PER_SOL), 9, RoundingMode.DOWN).stripTrailingZeros().toPlainString();
                     long bt = tx.path("blockTime").asLong(0);
-                    out.add(new IncomingTx(sig, payer, address, amount, NATIVE, "CONFIRMED", null, bt > 0 ? ChainAdapter.utc(bt) : null));
+                    out.add(new IncomingTx(sig, payer, address, amount, NATIVE, TransactionStatus.CONFIRMED.name(), null, bt > 0 ? ChainAdapter.utc(bt) : null));
                 }
                 return out;
             } catch (Exception e) {

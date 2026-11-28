@@ -45,12 +45,11 @@ final class SimulationSummaryView {
     private String jobLabel(Repository.SimJob j) {
         String netName = j.network();
         try {
-            var net = networkByKey(j.network());
-            if (net != null) netName = net.name();
+            netName = networkByKey(j.network()).name();
         } catch (Exception ignored) {
             // fall back to the network key
         }
-        String mode = List.of(safe(j.config()).split(";")).contains("bitcoinBatch=true") ? " · Batch" : "";
+        String mode = SimulationConfig.isBitcoinBatch(j.config()) ? " · Batch" : "";
         return "#" + j.id() + " · " + netName + mode + " · " + localTime(j.created()) + " · " + j.recipients() + " recipients · " + safe(j.status()).replace('_', ' ').toLowerCase(Locale.ROOT);
     }
 
@@ -157,17 +156,17 @@ final class SimulationSummaryView {
                     } catch (Exception e) {
                         a = BigDecimal.ZERO;
                     }
-                    switch (safe(t.status()).toUpperCase(Locale.ROOT)) {
-                        case "CONFIRMED", "SUCCESS" -> {
+                    switch (t.statusType()) {
+                        case CONFIRMED, SUCCESS -> {
                             conf++;
                             confAmt = confAmt.add(a);
                             sentAmt = sentAmt.add(a);
                         }
-                        case "FAILED" -> {
+                        case FAILED -> {
                             fail++;
                             failAmt = failAmt.add(a);
                         }
-                        case "PENDING", "SUBMITTED" -> {
+                        case PENDING, SUBMITTED -> {
                             pend++;
                             sentAmt = sentAmt.add(a);
                         }
@@ -206,8 +205,8 @@ final class SimulationSummaryView {
                 updating[0] = true;
                 jobs.getItems().setAll(all);
                 final long sel = keep;
-                var pick = all.stream().filter(j -> j.id() == sel).findFirst().or(() -> all.stream().findFirst());
-                if (pick.isPresent()) jobs.setValue(pick.get());
+                all.stream().filter(j -> j.id() == sel).findFirst()
+                        .or(() -> all.stream().findFirst()).ifPresent(jobs::setValue);
                 updating[0] = false;
                 loadRows.run();
             } catch (Exception ex) {

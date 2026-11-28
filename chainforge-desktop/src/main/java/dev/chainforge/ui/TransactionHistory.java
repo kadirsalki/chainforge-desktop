@@ -2,6 +2,9 @@ package dev.chainforge.ui;
 
 import dev.chainforge.core.AdapterFactory;
 import dev.chainforge.core.ChainAdapter;
+import dev.chainforge.core.ChainFamily;
+import dev.chainforge.core.TransactionDirection;
+import dev.chainforge.core.TransactionStatus;
 import dev.chainforge.data.Repository;
 import dev.chainforge.evm.EvmAdapter;
 
@@ -13,6 +16,7 @@ import static dev.chainforge.ui.NetworkSupport.walletMatchesNetwork;
 import static dev.chainforge.ui.ViewSupport.*;
 
 final class TransactionHistory {
+    private static final long INCOMING_REQUEST_GAP_MILLIS = 400;
     private final Function<Repository.Network, ChainAdapter> adapterFor;
 
     TransactionHistory(Function<Repository.Network, ChainAdapter> adapterFor) {
@@ -27,7 +31,7 @@ final class TransactionHistory {
 
     record IncomingKey(String network, String hash, String recipient, String asset) {
         IncomingKey {
-            if (asset != null && asset.regionMatches(true, 0, "ERC20:", 0, 6)) asset = asset.toLowerCase(Locale.ROOT);
+            if (EvmAdapter.isToken(asset)) asset = asset.toLowerCase(Locale.ROOT);
         }
 
         static IncomingKey from(Repository.Tx tx) {
@@ -50,21 +54,21 @@ final class TransactionHistory {
             }
             Map<TransactionKey, ChainAdapter.StatusResult> results = new HashMap<>();
             for (var tx : Repository.transactions()) {
-                String current = safe(tx.status()).toUpperCase(Locale.ROOT);
+                TransactionStatus current = tx.statusType();
                 if (tx.hash() == null || tx.hash().isBlank()) continue;
-                boolean bitcoinOutput = "BTC".equalsIgnoreCase(tx.asset()) && "OUT".equals(tx.direction());
-                boolean unknown = "UNKNOWN".equals(current);
-                if (!"PENDING".equals(current) && !"SUBMITTED".equals(current) && !unknown) continue;
+                boolean bitcoinOutput = ChainFamily.BITCOIN.nativeSymbol().equalsIgnoreCase(tx.asset()) && tx.directionType() == TransactionDirection.OUT;
+                boolean unknown = current == TransactionStatus.UNKNOWN;
+                if (!current.isPending() && !unknown) continue;
                 ChainAdapter adapter = byKey.get(tx.network());
                 if (adapter == null) continue;
                 try {
                     var key = new TransactionKey(tx.network(), tx.hash());
                     ChainAdapter.StatusResult result = results.computeIfAbsent(key, ignored -> adapter.checkTransactionStatus(tx.hash()).join());
                     String next = safe(result.status()).toUpperCase(Locale.ROOT);
-                    if (unknown && !"CONFIRMED".equals(next) && !"SUCCESS".equals(next) && !"FAILED".equals(next))
+                    if (unknown && !TransactionStatus.fromCode(next).isTerminal())
                         continue;
                     String fee = result.fee() != null ? result.fee() : tx.fee();
-                    if (!next.equals(current) || !Objects.equals(fee, tx.fee()) || !Objects.equals(result.error(), tx.error())) {
+                    if (!next.equals(current.name()) || !Objects.equals(fee, tx.fee()) || !Objects.equals(result.error(), tx.error())) {
                         changed |= bitcoinOutput ? Repository.updatePolledBitcoinOutputs(tx, next, fee, result.error())
                                 : Repository.updatePolledTransaction(tx, next, fee, result.error());
                     }
@@ -108,7 +112,7 @@ final class TransactionHistory {
                     }
                     if (problems.size() == previousErrors) successfulNetworks.add(net.key());
                     else failedNetworks.add(net.key());
-                    Thread.sleep(400);
+                    Thread.sleep(INCOMING_REQUEST_GAP_MILLIS);
                 }
             }
             scanComplete = true;
@@ -133,12 +137,11 @@ final class TransactionHistory {
         var networks = Repository.networks();
         for (var wallet : wallets)
             for (var network : incomingHistoryNetworks(wallet, networks)) eligible.add(network.key());
-        var lines = networks.stream().filter(n -> eligible.contains(n.key()))
+        return networks.stream().filter(n -> eligible.contains(n.key()))
                 .map(n -> {
                     var when = history.get(n.key());
                     return n.name() + "  ·  " + (when == null ? "No successful sync yet" : localTime(when));
                 }).toList();
-        return lines;
     }
 
     int lookupIncoming(Repository.Network selected, String value) throws Exception {
@@ -161,7 +164,7 @@ final class TransactionHistory {
 
     private List<Repository.Network> incomingHistoryNetworks(Repository.Wallet wallet, List<Repository.Network> networks) {
         return networks.stream()
-                .filter(network -> network.enabled() || "ethereum-mainnet".equals(network.key()))
+                .filter(network -> network.enabled() || NetworkSupport.ETHEREUM_MAINNET_KEY.equals(network.key()))
                 .filter(network -> walletMatchesNetwork(wallet, network))
                 .toList();
     }

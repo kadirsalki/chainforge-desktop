@@ -1,5 +1,6 @@
 package dev.chainforge.ui;
 
+import dev.chainforge.core.ChainFamily;
 import dev.chainforge.data.Repository;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
@@ -76,7 +77,7 @@ final class RecipientsView {
                 app.error("Select a recipient group first.");
                 return;
             }
-            if ("Default".equalsIgnoreCase(g.name())) {
+            if (Repository.DEFAULT_RECIPIENT_GROUP.equalsIgnoreCase(g.name())) {
                 app.error("The Default group cannot be deleted (it is recreated automatically). Remove its recipients instead.");
                 return;
             }
@@ -85,7 +86,7 @@ final class RecipientsView {
                 return;
             try {
                 int removed = Repository.deleteRecipientGroup(g.id());
-                app.showPage("Recipients");
+                app.showPage(Page.RECIPIENTS);
                 app.alert("Group deleted", "\"" + g.name() + "\" and " + removed + " recipient(s) were removed.");
             } catch (Exception ex) {
                 app.error("Could not delete group: " + rootMessage(ex));
@@ -105,7 +106,7 @@ final class RecipientsView {
                 if (group.getValue() == null)
                     throw new IllegalArgumentException("Create or select a recipient group first.");
                 Repository.addRecipient(network.getValue().key(), group.getValue().id(), label.getText().trim(), stored);
-                app.showPage("Recipients");
+                app.showPage(Page.RECIPIENTS);
             } catch (Exception ex) {
                 app.error(rootMessage(ex));
             }
@@ -115,7 +116,7 @@ final class RecipientsView {
         label.setPrefWidth(170);
         address.setPrefWidth(280);
         Runnable syncTag = () -> {
-            boolean xrp = network.getValue() != null && "XRP".equalsIgnoreCase(network.getValue().family());
+            boolean xrp = network.getValue() != null && network.getValue().familyType() == ChainFamily.XRP;
             tag.setVisible(xrp);
             tag.setManaged(xrp);
             if (!xrp) tag.clear();
@@ -199,7 +200,7 @@ final class RecipientsView {
                 String label = "Imported " + (added + 1);
                 String tagPart = null;
                 if (a.contains(",")) {
-                    if ("XRP".equalsIgnoreCase(n.family())) {
+                    if (n.familyType() == ChainFamily.XRP) {
                         String[] parts = a.split(",", -1);
                         for (int i = 0; i < parts.length; i++) parts[i] = parts[i].trim();
                         if (parts.length == 3) {
@@ -224,7 +225,7 @@ final class RecipientsView {
                 Repository.addRecipient(n.key(), g.id(), label, storedRecipient(n, a, tagPart));
                 added++;
             }
-            app.showPage("Recipients");
+            app.showPage(Page.RECIPIENTS);
             app.alert("Import complete", added + " address(es) processed into " + g.name() + ".");
         } catch (Exception ex) {
             app.error(rootMessage(ex));
@@ -260,7 +261,7 @@ final class RecipientsView {
                     added++;
                 }
             }
-            app.showPage("Recipients");
+            app.showPage(Page.RECIPIENTS);
             app.alert("YAML imported", added + " address(es) added to " + g.name() + ".");
         } catch (Exception ex) {
             app.error("YAML import failed: " + rootMessage(ex));

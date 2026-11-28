@@ -1,17 +1,31 @@
 package dev.chainforge.ui;
 
 import dev.chainforge.bitcoin.BitcoinKeys;
+import dev.chainforge.core.ChainFamily;
 import dev.chainforge.data.Repository;
 import dev.chainforge.evm.EvmAdapter;
 import dev.chainforge.solana.SolanaKeys;
 import dev.chainforge.xrp.XrpKeys;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static dev.chainforge.ui.ViewSupport.shortHash;
 
 final class NetworkSupport {
+    static final String ETHEREUM_MAINNET_KEY = "ethereum-mainnet";
+    private static final String ETHEREUM_SEPOLIA_KEY = "ethereum-sepolia";
+    private static final Map<String, String> BUILT_IN_EXPLORERS = Map.of(
+            "bitcoin-testnet", "https://mempool.space/testnet/tx/%s",
+            "bitcoin-mainnet", "https://mempool.space/tx/%s",
+            "solana-devnet", "https://explorer.solana.com/tx/%s?cluster=devnet",
+            "solana-mainnet", "https://explorer.solana.com/tx/%s",
+            ETHEREUM_MAINNET_KEY, "https://etherscan.io/tx/%s",
+            "xrp-testnet", "https://testnet.xrpl.org/transactions/%s",
+            "xrp-mainnet", "https://livenet.xrpl.org/transactions/%s",
+            ETHEREUM_SEPOLIA_KEY, "https://sepolia.etherscan.io/tx/%s");
+
     private NetworkSupport() {
     }
 
@@ -33,7 +47,7 @@ final class NetworkSupport {
 
     static boolean walletMatchesNetwork(Repository.Wallet w, Repository.Network n) {
         if (!w.family().equalsIgnoreCase(n.family())) return false;
-        if ("BITCOIN".equalsIgnoreCase(n.family()))
+        if (n.familyType() == ChainFamily.BITCOIN)
             return (BitcoinKeys.networkOfAddress(w.address()) == org.bitcoinj.base.BitcoinNetwork.MAINNET) == !n.testnet();
         return true;
     }
@@ -49,70 +63,32 @@ final class NetworkSupport {
     }
 
     static String explorerTxUrl(String networkKey, String hash) {
-        return switch (networkKey) {
-            case "bitcoin-testnet" -> "https://mempool.space/testnet/tx/" + hash;
-            case "bitcoin-mainnet" -> "https://mempool.space/tx/" + hash;
-            case "solana-devnet" -> "https://explorer.solana.com/tx/" + hash + "?cluster=devnet";
-            case "solana-mainnet" -> "https://explorer.solana.com/tx/" + hash;
-            case "ethereum-mainnet" -> "https://etherscan.io/tx/" + hash;
-            case "xrp-testnet" -> "https://testnet.xrpl.org/transactions/" + hash;
-            case "xrp-mainnet" -> "https://livenet.xrpl.org/transactions/" + hash;
-            case "ethereum-sepolia" -> "https://sepolia.etherscan.io/tx/" + hash;
-            default -> {
-                // any other EVM network (Avalanche Fuji, custom networks): use the explorer URL saved with the network
-                String base = null;
-                try {
-                    base = networkByKey(networkKey).explorer();
-                } catch (Exception ignored) {
-                }
-                yield base == null || base.isBlank() ? "https://sepolia.etherscan.io/tx/" + hash : base.trim().replaceAll("/+$", "") + "/tx/" + hash;
-            }
-        };
-    }
-
-    static String explorerName(String networkKey) {
-        return switch (networkKey) {
-            case "bitcoin-testnet" -> "mempool.space (Testnet)";
-            case "bitcoin-mainnet" -> "mempool.space";
-            case "solana-devnet" -> "Solana Explorer (Devnet)";
-            case "solana-mainnet" -> "Solana Explorer";
-            case "ethereum-mainnet" -> "Etherscan";
-            case "xrp-testnet" -> "XRPL Explorer (Testnet)";
-            case "xrp-mainnet" -> "XRPL Explorer";
-            case "ethereum-sepolia" -> "Sepolia Etherscan";
-            default -> {
-                String label = null;
-                try {
-                    label = networkByKey(networkKey).name();
-                } catch (Exception ignored) {
-                }
-                yield label == null ? "block explorer" : label + " explorer";
-            }
-        };
+        String explorer = BUILT_IN_EXPLORERS.get(networkKey);
+        if (explorer != null) return explorer.formatted(hash);
+        try {
+            String base = networkByKey(networkKey).explorer();
+            if (base != null && !base.isBlank()) return base.trim().replaceAll("/+$", "") + "/tx/" + hash;
+        } catch (Exception ignored) {
+        }
+        return BUILT_IN_EXPLORERS.get(ETHEREUM_SEPOLIA_KEY).formatted(hash);
     }
 
     /**
      * Ticker of a network's native coin (AVAX on Avalanche, ETH on Ethereum/Sepolia, ...).
      */
     static String nativeAssetFor(Repository.Network n) {
-        return n.nativeSymbol() == null || n.nativeSymbol().isBlank() ? nativeAssetFor(n.family()) : n.nativeSymbol();
-    }
-
-    static String nativeAssetFor(String family) {
-        if ("SOLANA".equalsIgnoreCase(family)) return "SOL";
-        if ("BITCOIN".equalsIgnoreCase(family)) return "BTC";
-        if ("XRP".equalsIgnoreCase(family)) return "XRP";
-        return "ETH";
+        return n.nativeSymbol() == null || n.nativeSymbol().isBlank() ? n.familyType().nativeSymbol() : n.nativeSymbol();
     }
 
     static void validateAddressForNetwork(Repository.Network n, String a) {
         if (n == null) throw new IllegalArgumentException("Select a network.");
-        if ("EVM".equalsIgnoreCase(n.family())) validateEvmAddress(a);
-        else if ("SOLANA".equalsIgnoreCase(n.family())) SolanaKeys.validateAddress(a);
-        else if ("BITCOIN".equalsIgnoreCase(n.family()))
-            BitcoinKeys.validateAddress(a, BitcoinKeys.network(n.testnet()));
-        else if ("XRP".equalsIgnoreCase(n.family())) XrpKeys.normalizeForNetwork(a, n.testnet());
-        else throw new IllegalArgumentException("This network family is not enabled yet.");
+        switch (n.familyType()) {
+            case EVM -> validateEvmAddress(a);
+            case SOLANA -> SolanaKeys.validateAddress(a);
+            case BITCOIN -> BitcoinKeys.validateAddress(a, BitcoinKeys.network(n.testnet()));
+            case XRP -> XrpKeys.normalizeForNetwork(a, n.testnet());
+            default -> throw new IllegalArgumentException("This network family is not enabled yet.");
+        }
     }
 
     /**
@@ -123,7 +99,7 @@ final class NetworkSupport {
         if (n == null) throw new IllegalArgumentException("Select a network.");
         String a = address == null ? "" : address.trim();
         boolean hasTag = tag != null && !tag.isBlank();
-        if ("XRP".equalsIgnoreCase(n.family())) {
+        if (n.familyType() == ChainFamily.XRP) {
             if (hasTag) {
                 if (XrpKeys.isXAddress(a))
                     throw new IllegalArgumentException("This X-address already contains a destination tag; leave the tag field empty.");
@@ -154,7 +130,7 @@ final class NetworkSupport {
     }
 
     static void validateEvmAddress(String a) {
-        if (a == null || !a.matches("(?i)^0x[0-9a-f]{40}$"))
+        if (EvmAdapter.isInvalidAddress(a))
             throw new IllegalArgumentException("Invalid EVM address. Expected 0x followed by 40 hexadecimal characters.");
     }
 

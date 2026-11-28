@@ -1,5 +1,6 @@
 package dev.chainforge.ui;
 
+import dev.chainforge.core.TransactionStatus;
 import javafx.geometry.Insets;
 import javafx.scene.control.Button;
 import javafx.scene.control.Control;
@@ -7,7 +8,6 @@ import javafx.scene.control.Label;
 import javafx.scene.layout.*;
 
 import java.util.List;
-import java.util.Locale;
 
 final class ViewSupport {
     private ViewSupport() {
@@ -128,11 +128,10 @@ final class ViewSupport {
     }
 
     static String statusStyle(String status) {
-        String s = safe(status).toUpperCase(Locale.ROOT);
-        return switch (s) {
-            case "CONFIRMED", "SUCCESS" -> "tx-status-success";
-            case "FAILED" -> "tx-status-failed";
-            case "PENDING", "SUBMITTED", "UNKNOWN", "SUBMITTING" -> "tx-status-pending";
+        return switch (TransactionStatus.fromCode(status)) {
+            case CONFIRMED, SUCCESS -> "tx-status-success";
+            case FAILED -> "tx-status-failed";
+            case PENDING, SUBMITTED, UNKNOWN, SUBMITTING -> "tx-status-pending";
             default -> "status-pill";
         };
     }

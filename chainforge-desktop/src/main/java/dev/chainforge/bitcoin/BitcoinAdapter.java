@@ -3,6 +3,8 @@ package dev.chainforge.bitcoin;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.chainforge.core.ChainAdapter;
+import dev.chainforge.core.ChainFamily;
+import dev.chainforge.core.TransactionStatus;
 import org.bitcoinj.base.BitcoinNetwork;
 import org.bitcoinj.base.Coin;
 import org.bitcoinj.base.Sha256Hash;
@@ -29,6 +31,8 @@ import java.util.function.Consumer;
  * so no local node is required. Transactions are built and signed locally with bitcoinj.
  */
 public final class BitcoinAdapter implements ChainAdapter {
+    private static final long STATUS_CACHE_MILLIS = 60_000L;
+    private static final long FEE_CACHE_MILLIS = 60_000L;
     private static final long SATS_PER_BTC = 100_000_000L;
     /**
      * Standard dust limit for P2WPKH outputs.
@@ -49,7 +53,6 @@ public final class BitcoinAdapter implements ChainAdapter {
 
     // Esplora can lag a moment behind our own broadcasts. Remember what we just spent / created so a
     // batch of back-to-back transfers never re-selects a spent output or ignores fresh change.
-    private final String networkKey;
     private final String api;
     private final BitcoinNetwork net;
 
@@ -59,7 +62,6 @@ public final class BitcoinAdapter implements ChainAdapter {
     public BitcoinAdapter(String networkKey, String api, BitcoinNetwork net) {
         if (api == null || api.isBlank())
             throw new IllegalArgumentException("Bitcoin API URL is empty for " + networkKey);
-        this.networkKey = networkKey;
         this.api = api.trim().replaceAll("/+$", "");
         this.net = net;
     }
@@ -72,16 +74,11 @@ public final class BitcoinAdapter implements ChainAdapter {
 
     @Override
     public String family() {
-        return "BITCOIN";
-    }
-
-    @Override
-    public String networkKey() {
-        return networkKey;
+        return ChainFamily.BITCOIN.name();
     }
 
     private static void requireBtc(String asset) {
-        if (!"BTC".equalsIgnoreCase(asset))
+        if (!ChainFamily.BITCOIN.nativeSymbol().equalsIgnoreCase(asset))
             throw new IllegalArgumentException("Only native BTC is enabled for Bitcoin.");
     }
 
@@ -125,8 +122,6 @@ public final class BitcoinAdapter implements ChainAdapter {
                 if (code != 429 && code < 500) return res;
                 last = new IllegalStateException(code == 429 ? "Bitcoin API rate limit (HTTP 429 Too Many Requests)" : "Bitcoin API HTTP " + code);
                 if (attempt == MAX_ATTEMPTS) return res;
-            } catch (InterruptedException e) {
-                throw e;
             } catch (java.io.IOException e) { // includes HttpTimeoutException / connect failures
                 last = e;
                 if (attempt == MAX_ATTEMPTS)
@@ -171,16 +166,16 @@ public final class BitcoinAdapter implements ChainAdapter {
                 // A batch can leave dozens of transactions pending; asking the API about each one every few
                 // seconds is what triggers rate limits. A block takes ~10 min, so once a minute is plenty.
                 Long last = lastStatusCheck.get(txid);
-                if (last != null && System.currentTimeMillis() - last < 60_000L)
-                    return new StatusResult("PENDING", null, null);
+                if (last != null && System.currentTimeMillis() - last < STATUS_CACHE_MILLIS)
+                    return new StatusResult(TransactionStatus.PENDING.name(), null, null);
                 lastStatusCheck.put(txid, System.currentTimeMillis());
                 HttpResponse<String> res = send(req("/tx/" + txid + "/status").GET().build());
                 // Unknown to the API (not yet propagated / indexed) is not proof of failure.
-                if (res.statusCode() == 404) return new StatusResult("PENDING", null, null);
+                if (res.statusCode() == 404) return new StatusResult(TransactionStatus.PENDING.name(), null, null);
                 if (res.statusCode() < 200 || res.statusCode() >= 300)
                     throw new IllegalStateException("Bitcoin API HTTP " + res.statusCode() + ": " + res.body());
                 if (!JSON.readTree(res.body()).path("confirmed").asBoolean(false))
-                    return new StatusResult("PENDING", null, null);
+                    return new StatusResult(TransactionStatus.PENDING.name(), null, null);
                 String fee = null;
                 try {
                     JsonNode tx = getJson("/tx/" + txid);
@@ -189,7 +184,7 @@ public final class BitcoinAdapter implements ChainAdapter {
                     // status is the important part; the fee is informational
                 }
                 lastStatusCheck.remove(txid);
-                return new StatusResult("CONFIRMED", fee, null);
+                return new StatusResult(TransactionStatus.CONFIRMED.name(), fee, null);
             } catch (Exception e) {
                 throw new RuntimeException("Could not query Bitcoin transaction status: " + e.getMessage(), e);
             }
@@ -197,7 +192,7 @@ public final class BitcoinAdapter implements ChainAdapter {
     }
 
     private long feeRate() {
-        if (cachedFeeRate > 0 && System.currentTimeMillis() - cachedFeeAt < 60_000L) return cachedFeeRate;
+        if (cachedFeeRate > 0 && System.currentTimeMillis() - cachedFeeAt < FEE_CACHE_MILLIS) return cachedFeeRate;
         try {
             JsonNode f = getJson("/v1/fees/recommended");
             long rate = f.path("halfHourFee").asLong(0);
@@ -312,14 +307,9 @@ public final class BitcoinAdapter implements ChainAdapter {
         return submitPayments(privateKey, List.of(new Payment(to, amount)), asset, onBroadcast);
     }
 
-    public CompletableFuture<TransferResult> transferBatch(String privateKey, List<Payment> payments) {
-        return transferBatch(privateKey, payments, ignored -> {
-        });
-    }
-
     public CompletableFuture<TransferResult> transferBatch(String privateKey, List<Payment> payments,
                                                            Consumer<String> onBroadcast) {
-        return submitPayments(privateKey, List.copyOf(payments), "BTC", onBroadcast);
+        return submitPayments(privateKey, List.copyOf(payments), ChainFamily.BITCOIN.nativeSymbol(), onBroadcast);
     }
 
     private CompletableFuture<TransferResult> submitPayments(String privateKey, List<Payment> payments, String asset,
@@ -341,10 +331,10 @@ public final class BitcoinAdapter implements ChainAdapter {
                     res = send(req("/tx").header("Content-Type", "text/plain").POST(HttpRequest.BodyPublishers.ofString(raw)).build());
                 } catch (Exception e) {
                     if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-                    return new TransferResult(txid, "UNKNOWN", selection.fee() + " sat", e.getMessage());
+                    return new TransferResult(txid, TransactionStatus.UNKNOWN.name(), selection.fee() + " sat", e.getMessage());
                 }
                 if (res.statusCode() == 429 || res.statusCode() >= 500)
-                    return new TransferResult(txid, "UNKNOWN", selection.fee() + " sat", "Bitcoin broadcast response: HTTP " + res.statusCode());
+                    return new TransferResult(txid, TransactionStatus.UNKNOWN.name(), selection.fee() + " sat", "Bitcoin broadcast response: HTTP " + res.statusCode());
                 if (res.statusCode() < 200 || res.statusCode() >= 300) {
                     String body = res.body() == null ? "" : res.body();
                     String lower = body.toLowerCase(java.util.Locale.ROOT);
@@ -368,7 +358,7 @@ public final class BitcoinAdapter implements ChainAdapter {
                     }
                 }
                 onBroadcast.accept(txid);
-                return new TransferResult(txid, "PENDING", selection.fee() + " sat");
+                return new TransferResult(txid, TransactionStatus.PENDING.name(), selection.fee() + " sat");
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -420,7 +410,7 @@ public final class BitcoinAdapter implements ChainAdapter {
                     if (received <= 0) continue;
                     boolean confirmed = tx.path("status").path("confirmed").asBoolean(false);
                     String ts = confirmed && tx.path("status").has("block_time") ? ChainAdapter.utc(tx.path("status").path("block_time").asLong()) : null;
-                    out.add(new IncomingTx(txid, from, address, fmtBtc(received), NATIVE, confirmed ? "CONFIRMED" : "PENDING", null, ts));
+                    out.add(new IncomingTx(txid, from, address, fmtBtc(received), NATIVE, confirmed ? TransactionStatus.CONFIRMED.name() : TransactionStatus.PENDING.name(), null, ts));
                 }
                 return out;
             } catch (Exception e) {

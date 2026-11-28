@@ -24,13 +24,12 @@ public final class AdapterFactory {
     }
 
     public static boolean isSupported(Repository.Network n) {
-        String f = n.family() == null ? "" : n.family().toUpperCase();
-        return f.equals("EVM") || f.equals("SOLANA") || f.equals("BITCOIN") || f.equals("XRP");
+        return n.familyType() != ChainFamily.UNRECOGNIZED;
     }
 
     private static ChainAdapter create(Repository.Network n) {
-        switch (n.family().toUpperCase()) {
-            case "EVM": {
+        switch (n.familyType()) {
+            case EVM: {
                 long chainId;
                 try {
                     chainId = Long.parseLong(n.chainId().trim());
@@ -41,11 +40,11 @@ public final class AdapterFactory {
                 return new EvmAdapter(n.key(), n.rpc(), chainId)
                         .withIndexer("https://api.routescan.io/v2/network/" + (n.testnet() ? "testnet" : "mainnet") + "/evm/" + chainId + "/etherscan/api");
             }
-            case "SOLANA":
+            case SOLANA:
                 return new SolanaAdapter(n.key(), n.rpc());
-            case "XRP":
+            case XRP:
                 return new XrpAdapter(n.key(), n.rpc()).withTestnet(n.testnet());
-            case "BITCOIN":
+            case BITCOIN:
                 return new BitcoinAdapter(n.key(), n.rpc(), BitcoinKeys.network(n.testnet()));
             default:
                 throw new IllegalArgumentException("This network family has no live adapter yet: " + n.family());

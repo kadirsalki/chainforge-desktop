@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import java.util.prefs.Preferences;
 
 final class Appearance {
+    private static final String THEME_PREFERENCE = "theme";
     enum Theme {
         SYSTEM("System"), DARK("Dark"), LIGHT("Light");
 
@@ -62,14 +63,14 @@ final class Appearance {
     }
 
     void select(Theme selected) {
-        preferences.put("theme", selected.name());
+        preferences.put(THEME_PREFERENCE, selected.name());
         theme = selected;
         apply();
     }
 
     private Theme loadTheme() {
         try {
-            return Theme.valueOf(preferences.get("theme", Theme.DARK.name()));
+            return Theme.valueOf(preferences.get(THEME_PREFERENCE, Theme.DARK.name()));
         } catch (IllegalArgumentException e) {
             return Theme.DARK;
         }

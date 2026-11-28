@@ -12,8 +12,6 @@ import java.util.function.Consumer;
 public interface ChainAdapter {
     String family();
 
-    String networkKey();
-
     CompletableFuture<String> getBalance(String address, String asset);
 
     CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset);

@@ -1,5 +1,8 @@
 package dev.chainforge.ui;
 
+import dev.chainforge.core.ChainFamily;
+import dev.chainforge.core.TransactionDirection;
+import dev.chainforge.core.TransactionStatus;
 import dev.chainforge.data.Repository;
 import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
@@ -45,31 +48,97 @@ final class TransactionsView {
     private boolean filtersExpanded;
     private Set<TransactionHistory.IncomingKey> lastIncoming = Set.of();
     private Runnable resetFilters;
-    private boolean txTableView;
-    private String txFilter = "ALL"; // ALL | IN | OUT
+    private HistoryView historyView = HistoryView.CARDS;
+    private DirectionFilter directionFilter = DirectionFilter.ALL;
     // Transactions page search / filters (kept while you move between pages). null = no restriction.
     private String txSearch = "";
-    private String txNetworkFilter, txAssetFilter, txStatusFilter;
+    private String txNetworkFilter, txAssetFilter;
+    private StatusFilter txStatusFilter = StatusFilter.ANY;
     private java.time.LocalDate txFrom, txTo;
     private java.util.function.BiConsumer<List<Repository.Tx>, Map<String, String>> refreshFilterOptions;
     private static final int TX_RENDER_LIMIT = 200;
+    private static final int STATUS_POLL_SECONDS = 15;
+    private static final int INCOMING_SYNC_SECONDS = 90;
+    private static final Duration SEARCH_DEBOUNCE = Duration.millis(250);
+    private static final FilterOption ALL_NETWORKS = new FilterOption(null, "All networks");
+    private static final FilterOption ALL_ASSETS = new FilterOption(null, "All assets");
     private final AtomicBoolean incomingSyncInFlight = new AtomicBoolean(false);
     private Timeline incomingSyncTimer;
     private Label incomingSyncLabel;
+
+    private enum HistoryView {
+        CARDS("Cards"), TABLE("Table");
+
+        final String label;
+
+        HistoryView(String label) {
+            this.label = label;
+        }
+    }
+
+    private enum DirectionFilter {
+        ALL("All", null), INCOMING("↓ Incoming", TransactionDirection.IN),
+        OUTGOING("↑ Outgoing", TransactionDirection.OUT);
+
+        final String label;
+        final TransactionDirection direction;
+
+        DirectionFilter(String label, TransactionDirection direction) {
+            this.label = label;
+            this.direction = direction;
+        }
+
+        boolean matches(Repository.Tx tx) {
+            return this == ALL || direction == tx.directionType();
+        }
+    }
+
+    private enum StatusFilter {
+        ANY("Any status"), CONFIRMED("Confirmed"), PENDING("Pending"), FAILED("Failed"), NEEDS_REVIEW("Needs review");
+
+        final String label;
+
+        StatusFilter(String label) {
+            this.label = label;
+        }
+
+        boolean matches(TransactionStatus status) {
+            return switch (this) {
+                case ANY -> true;
+                case CONFIRMED -> status.isConfirmed();
+                case PENDING -> status.isPending();
+                case FAILED -> status == TransactionStatus.FAILED;
+                case NEEDS_REVIEW -> status.needsReview();
+            };
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    private record FilterOption(String code, String label) {
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
 
     VBox build() {
         VBox v = pageShell("Transactions", "Browse received and sent transfers across your wallets.");
         ToggleGroup filterGroup = new ToggleGroup();
         HBox filters = new HBox(4);
         filters.getStyleClass().add("tx-direction-switch");
-        for (String[] f : new String[][]{{"ALL", "All"}, {"IN", "↓ Incoming"}, {"OUT", "↑ Outgoing"}}) {
-            ToggleButton b = new ToggleButton(f[1]);
+        for (DirectionFilter filter : DirectionFilter.values()) {
+            ToggleButton b = new ToggleButton(filter.label);
+            b.setUserData(filter);
             b.setToggleGroup(filterGroup);
             b.getStyleClass().add("filter-toggle");
-            b.setSelected(f[0].equals(txFilter));
+            b.setSelected(filter == directionFilter);
             b.setOnAction(e -> {
                 if (!b.isSelected()) b.setSelected(true); // one filter is always active
-                txFilter = f[0];
+                directionFilter = filter;
                 renderTransactionList(transactionList);
             });
             filters.getChildren().add(b);
@@ -83,16 +152,15 @@ final class TransactionsView {
         ToggleGroup viewGroup = new ToggleGroup();
         HBox viewSwitch = new HBox(4);
         viewSwitch.getStyleClass().add("tx-direction-switch");
-        for (String view : List.of("Cards", "Table")) {
-            boolean table = "Table".equals(view);
-            ToggleButton button = new ToggleButton(view);
+        for (HistoryView view : HistoryView.values()) {
+            ToggleButton button = new ToggleButton(view.label);
             button.setToggleGroup(viewGroup);
             button.getStyleClass().add("filter-toggle");
-            button.setSelected(txTableView == table);
+            button.setSelected(historyView == view);
             button.setOnAction(e -> {
                 if (!button.isSelected()) button.setSelected(true);
-                if (txTableView == table) return;
-                txTableView = table;
+                if (historyView == view) return;
+                historyView = view;
                 renderTransactionList(transactionList);
             });
             viewSwitch.getChildren().add(button);
@@ -102,7 +170,7 @@ final class TransactionsView {
         lookup.setOnAction(e -> lookupIncomingTransaction());
         FlowPane toolbar = new FlowPane(8, 8, primary("Sync incoming", () -> syncIncoming(true)), lookup, refresh, exportButton());
         toolbar.setAlignment(Pos.CENTER_RIGHT);
-        Label pollingLabel = muted("● Auto-check active · every 15 seconds");
+        Label pollingLabel = muted("● Auto-check active · every " + STATUS_POLL_SECONDS + " seconds");
         pollingLabel.getStyleClass().add("polling-indicator");
         incomingSyncLabel = muted("Incoming: not synced yet");
         Hyperlink details = new Hyperlink("Sync details");
@@ -128,13 +196,13 @@ final class TransactionsView {
         renderTransactionList(transactionList);
         v.getChildren().addAll(toolbar, statusLabels, filterPanel, historyPanel);
         if (transactionPolling != null) transactionPolling.stop();
-        transactionPolling = new Timeline(new KeyFrame(Duration.seconds(15), e -> pollPendingTransactions()));
+        transactionPolling = new Timeline(new KeyFrame(Duration.seconds(STATUS_POLL_SECONDS), e -> pollPendingTransactions()));
         transactionPolling.setCycleCount(Timeline.INDEFINITE);
         transactionPolling.play();
         pollPendingTransactions();
         // Received transfers cannot be pushed to us: read them from the chain / indexer now and then every 90 s.
         if (incomingSyncTimer != null) incomingSyncTimer.stop();
-        incomingSyncTimer = new Timeline(new KeyFrame(Duration.seconds(90), e -> syncIncoming(false)));
+        incomingSyncTimer = new Timeline(new KeyFrame(Duration.seconds(INCOMING_SYNC_SECONDS), e -> syncIncoming(false)));
         incomingSyncTimer.setCycleCount(Timeline.INDEFINITE);
         incomingSyncTimer.play();
         syncIncoming(false);
@@ -169,17 +237,7 @@ final class TransactionsView {
         if (txNetworkFilter != null && !txNetworkFilter.equals(t.network())) return false;
         String asset = txAssetLabel(t, tokenSymbols);
         if (txAssetFilter != null && !txAssetFilter.equals(asset)) return false;
-        if (txStatusFilter != null) {
-            String st = safe(t.status()).toUpperCase(Locale.ROOT);
-            boolean ok = switch (txStatusFilter) {
-                case "CONFIRMED" -> st.equals("CONFIRMED") || st.equals("SUCCESS");
-                case "PENDING" -> st.equals("PENDING") || st.equals("SUBMITTED");
-                case "FAILED" -> st.equals("FAILED");
-                case "NEEDS_REVIEW" -> st.equals("UNKNOWN") || st.equals("SUBMITTING");
-                default -> true;
-            };
-            if (!ok) return false;
-        }
+        if (!txStatusFilter.matches(t.statusType())) return false;
         if (txFrom != null || txTo != null) {
             java.time.LocalDate d = txLocalDate(t.created());
             if (d == null || (txFrom != null && d.isBefore(txFrom)) || (txTo != null && d.isAfter(txTo))) return false;
@@ -201,7 +259,7 @@ final class TransactionsView {
         search.setPromptText("Search hash, address, amount, asset, error…");
         search.setPrefWidth(290);
         if (searchDebounce != null) searchDebounce.stop();
-        PauseTransition debounce = new PauseTransition(Duration.millis(250));
+        PauseTransition debounce = new PauseTransition(SEARCH_DEBOUNCE);
         searchDebounce = debounce;
         debounce.setOnFinished(e -> renderTransactionList(transactionList));
         search.textProperty().addListener((o, a, b) -> {
@@ -209,40 +267,33 @@ final class TransactionsView {
             debounce.playFromStart(); // wait for a pause in typing before re-rendering
         });
 
-        ComboBox<String> network = new ComboBox<>();
-        ComboBox<String> asset = new ComboBox<>();
-        ComboBox<String> status = new ComboBox<>();
-        for (ComboBox<String> c : List.of(network, asset, status)) c.setPrefWidth(155);
-        network.setCellFactory(lv -> filterCell(v -> "ALL".equals(v) ? "All networks" : networkNameOrKey(v)));
-        network.setButtonCell(filterCell(v -> "ALL".equals(v) ? "All networks" : networkNameOrKey(v)));
-        asset.setCellFactory(lv -> filterCell(v -> "ALL".equals(v) ? "All assets" : v));
-        asset.setButtonCell(filterCell(v -> "ALL".equals(v) ? "All assets" : v));
-        java.util.function.Function<String, String> statusText = v -> switch (v) {
-            case "CONFIRMED" -> "Confirmed";
-            case "PENDING" -> "Pending";
-            case "FAILED" -> "Failed";
-            case "NEEDS_REVIEW" -> "Needs review";
-            default -> "Any status";
-        };
-        status.getItems().addAll("ALL", "CONFIRMED", "PENDING", "FAILED", "NEEDS_REVIEW");
-        status.setCellFactory(lv -> filterCell(statusText));
-        status.setButtonCell(filterCell(statusText));
-        status.setValue(txStatusFilter == null ? "ALL" : txStatusFilter);
+        ComboBox<FilterOption> network = new ComboBox<>();
+        ComboBox<FilterOption> asset = new ComboBox<>();
+        ComboBox<StatusFilter> status = new ComboBox<>();
+        for (ComboBox<?> combo : List.of(network, asset, status)) combo.setPrefWidth(155);
+        status.getItems().setAll(StatusFilter.values());
+        status.setValue(txStatusFilter);
 
         boolean[] updating = {false};
         refreshFilterOptions = (all, symbols) -> {
             updating[0] = true;
             try {
-                List<String> nets = new ArrayList<>(List.of("ALL"));
-                all.stream().map(Repository.Tx::network).distinct().sorted(Comparator.comparing(TransactionRowsView::networkNameOrKey)).forEach(nets::add);
-                List<String> assets = new ArrayList<>(List.of("ALL"));
-                all.stream().map(t -> txAssetLabel(t, symbols)).distinct().sorted().forEach(assets::add);
-                if (txNetworkFilter != null && !nets.contains(txNetworkFilter)) nets.add(txNetworkFilter);
-                if (txAssetFilter != null && !assets.contains(txAssetFilter)) assets.add(txAssetFilter);
+                List<FilterOption> nets = new ArrayList<>(List.of(ALL_NETWORKS));
+                all.stream().map(Repository.Tx::network).distinct()
+                        .map(key -> new FilterOption(key, networkNameOrKey(key)))
+                        .sorted(Comparator.comparing(FilterOption::label)).forEach(nets::add);
+                List<FilterOption> assets = new ArrayList<>(List.of(ALL_ASSETS));
+                all.stream().map(t -> txAssetLabel(t, symbols)).distinct().sorted()
+                        .map(label -> new FilterOption(label, label)).forEach(assets::add);
+                var selectedNetwork = txNetworkFilter == null ? ALL_NETWORKS
+                        : new FilterOption(txNetworkFilter, networkNameOrKey(txNetworkFilter));
+                var selectedAsset = txAssetFilter == null ? ALL_ASSETS : new FilterOption(txAssetFilter, txAssetFilter);
+                if (!nets.contains(selectedNetwork)) nets.add(selectedNetwork);
+                if (!assets.contains(selectedAsset)) assets.add(selectedAsset);
                 network.getItems().setAll(nets);
                 asset.getItems().setAll(assets);
-                network.setValue(txNetworkFilter == null ? "ALL" : txNetworkFilter);
-                asset.setValue(txAssetFilter == null ? "ALL" : txAssetFilter);
+                network.setValue(selectedNetwork);
+                asset.setValue(selectedAsset);
             } finally {
                 updating[0] = false;
             }
@@ -273,29 +324,29 @@ final class TransactionsView {
         Runnable updateChips = () -> {
             chips.getChildren().clear();
             if (txNetworkFilter != null)
-                chips.getChildren().add(filterChip(networkNameOrKey(txNetworkFilter), () -> network.setValue("ALL")));
-            if (txAssetFilter != null) chips.getChildren().add(filterChip(txAssetFilter, () -> asset.setValue("ALL")));
-            if (txStatusFilter != null)
-                chips.getChildren().add(filterChip(statusText.apply(txStatusFilter), () -> status.setValue("ALL")));
+                chips.getChildren().add(filterChip(networkNameOrKey(txNetworkFilter), () -> network.setValue(ALL_NETWORKS)));
+            if (txAssetFilter != null) chips.getChildren().add(filterChip(txAssetFilter, () -> asset.setValue(ALL_ASSETS)));
+            if (txStatusFilter != StatusFilter.ANY)
+                chips.getChildren().add(filterChip(txStatusFilter.label, () -> status.setValue(StatusFilter.ANY)));
             if (txFrom != null) chips.getChildren().add(filterChip("From " + txFrom, () -> from.setValue(null)));
             if (txTo != null) chips.getChildren().add(filterChip("To " + txTo, () -> to.setValue(null)));
             int count = chips.getChildren().size();
             toggle.setText(count == 0 ? "Filters" : "Filters (" + count + ")");
             chips.setVisible(count > 0);
             chips.setManaged(count > 0);
-            clear.setDisable(!hasTransactionFilters() && "ALL".equals(txFilter));
+            clear.setDisable(!hasTransactionFilters() && directionFilter == DirectionFilter.ALL);
         };
         Runnable update = () -> {
             if (updating[0]) return;
-            txNetworkFilter = "ALL".equals(network.getValue()) ? null : network.getValue();
-            txAssetFilter = "ALL".equals(asset.getValue()) ? null : asset.getValue();
-            txStatusFilter = "ALL".equals(status.getValue()) ? null : status.getValue();
+            txNetworkFilter = network.getValue() == null ? null : network.getValue().code();
+            txAssetFilter = asset.getValue() == null ? null : asset.getValue().code();
+            txStatusFilter = status.getValue() == null ? StatusFilter.ANY : status.getValue();
             txFrom = from.getValue();
             txTo = to.getValue();
             updateChips.run();
             renderTransactionList(transactionList);
         };
-        for (ComboBox<String> combo : List.of(network, asset, status))
+        for (ComboBox<?> combo : List.of(network, asset, status))
             combo.valueProperty().addListener((observable, previous, value) -> update.run());
         from.valueProperty().addListener((observable, previous, value) -> update.run());
         to.valueProperty().addListener((observable, previous, value) -> update.run());
@@ -306,17 +357,18 @@ final class TransactionsView {
 
         resetFilters = () -> {
             updating[0] = true;
-            txFilter = "ALL";
+            directionFilter = DirectionFilter.ALL;
             for (var node : directions.getChildren())
-                if (node instanceof ToggleButton button) button.setSelected("All".equals(button.getText()));
+                if (node instanceof ToggleButton button) button.setSelected(button.getUserData() == DirectionFilter.ALL);
             txSearch = "";
-            txNetworkFilter = txAssetFilter = txStatusFilter = null;
+            txNetworkFilter = txAssetFilter = null;
+            txStatusFilter = StatusFilter.ANY;
             txFrom = txTo = null;
             search.clear();
             debounce.stop();
-            network.setValue("ALL");
-            asset.setValue("ALL");
-            status.setValue("ALL");
+            network.setValue(ALL_NETWORKS);
+            asset.setValue(ALL_ASSETS);
+            status.setValue(StatusFilter.ANY);
             from.setValue(null);
             to.setValue(null);
             updating[0] = false;
@@ -344,7 +396,7 @@ final class TransactionsView {
 
     private boolean hasTransactionFilters() {
         return !txSearch.isBlank() || txNetworkFilter != null || txAssetFilter != null ||
-                txStatusFilter != null || txFrom != null || txTo != null;
+                txStatusFilter != StatusFilter.ANY || txFrom != null || txTo != null;
     }
 
     private static ListCell<String> filterCell(java.util.function.Function<String, String> text) {
@@ -373,18 +425,17 @@ final class TransactionsView {
             // symbol lookup for ERC-20 contracts the user tracks (so cards show USDT instead of just "ERC20")
             Map<String, String> tokenSymbols = tokenSymbolsFor(all);
             if (refreshFilterOptions != null) refreshFilterOptions.accept(all, tokenSymbols);
-            var rows = all.stream().filter(t -> "ALL".equals(txFilter) || txFilter.equals(t.direction())).filter(t -> matchesTxFilters(t, tokenSymbols)).toList();
+            var rows = all.stream().filter(directionFilter::matches).filter(t -> matchesTxFilters(t, tokenSymbols)).toList();
             boolean filtered = hasTransactionFilters();
             long pendingCount = rows.stream()
-                    .filter(t -> "PENDING".equalsIgnoreCase(safe(t.status()))
-                            || "SUBMITTED".equalsIgnoreCase(safe(t.status())))
+                    .filter(t -> t.statusType().isPending())
                     .count();
-            Label results = muted(rows.size() + (filtered || !"ALL".equals(txFilter) ? " of " + all.size() + " match" : " shown")
+            Label results = muted(rows.size() + (filtered || directionFilter != DirectionFilter.ALL ? " of " + all.size() + " match" : " shown")
                     + "  ·  " + pendingCount + " awaiting confirmation");
             results.setWrapText(true);
             list.getChildren().add(results);
 
-            Set<TransactionHistory.IncomingKey> shown = rows.stream().filter(tx -> "IN".equals(tx.direction()))
+            Set<TransactionHistory.IncomingKey> shown = rows.stream().filter(tx -> tx.directionType() == TransactionDirection.IN)
                     .map(TransactionHistory.IncomingKey::from).collect(java.util.stream.Collectors.toSet());
             long hidden = lastIncoming.stream().filter(key -> !shown.contains(key)).count();
             if (hidden > 0) {
@@ -404,14 +455,14 @@ final class TransactionsView {
             showTransactionDetails(selected, tokenSymbols);
             if (rows.isEmpty()) {
                 list.getChildren().add(muted(filtered ? "No transactions match the current search and filters."
-                        : "IN".equals(txFilter) ? "No incoming transfers yet. Use Sync incoming to check the network."
-                        : "OUT".equals(txFilter) ? "No outgoing transactions yet." : "No transactions yet."));
+                        : directionFilter == DirectionFilter.INCOMING ? "No incoming transfers yet. Use Sync incoming to check the network."
+                        : directionFilter == DirectionFilter.OUTGOING ? "No outgoing transactions yet." : "No transactions yet."));
                 return;
             }
 
             Map<String, String> networks = new HashMap<>();
             for (var row : rows) networks.computeIfAbsent(row.network(), TransactionRowsView::networkNameOrKey);
-            if (txTableView) {
+            if (historyView == HistoryView.TABLE) {
                 transactionTable = rowsView.table(rows, tokenSymbols, networks, selectedTransactionId, tableSort,
                         tx -> showTransactionDetails(tx, tokenSymbols), sort -> tableSort = sort);
                 list.getChildren().add(transactionTable);
@@ -447,13 +498,13 @@ final class TransactionsView {
      * @param anyPage also run while another page (the Simulations summary) needs fresh statuses
      */
     void pollPendingTransactions(boolean anyPage) {
-        if ((!anyPage && !app.isCurrentPage("Transactions")) || !txPollInFlight.compareAndSet(false, true)) return;
+        if ((!anyPage && !app.isCurrentPage(Page.TRANSACTIONS)) || !txPollInFlight.compareAndSet(false, true)) return;
         CompletableFuture.runAsync(() -> {
             boolean refresh = history.pollPending();
             Platform.runLater(() -> {
                 txPollInFlight.set(false);
-                if (refresh && app.isCurrentPage("Transactions")) renderTransactionList(transactionList);
-                if (refresh && app.isCurrentPage("Simulations")) app.refreshSimulationSummary();
+                if (refresh && app.isCurrentPage(Page.TRANSACTIONS)) renderTransactionList(transactionList);
+                if (refresh && app.isCurrentPage(Page.SIMULATIONS)) app.refreshSimulationSummary();
             });
         });
     }
@@ -476,12 +527,12 @@ final class TransactionsView {
             Platform.runLater(() -> {
                 incomingSyncInFlight.set(false);
                 String time = java.time.LocalTime.now().withNano(0).toString();
-                if (incomingSyncLabel != null && app.isCurrentPage("Transactions"))
+                if (incomingSyncLabel != null && app.isCurrentPage(Page.TRANSACTIONS))
                     incomingSyncLabel.setText("Incoming: checked " + time + " · " + nets + " wallet/network pairs · "
                             + changedCount + " updated" + (errs.isEmpty() ? "" : " · " + errs.size() + " source(s) failed"));
                 if (changedCount > 0) {
                     lastIncoming = result.incoming();
-                    if (app.isCurrentPage("Transactions")) renderTransactionList(transactionList);
+                    if (app.isCurrentPage(Page.TRANSACTIONS)) renderTransactionList(transactionList);
                 }
                 if (!errs.isEmpty() && manual)
                     app.error("Some incoming sources could not be read:\n" + String.join("\n", errs));
@@ -497,9 +548,9 @@ final class TransactionsView {
     private List<Repository.Tx> visibleTransactions() throws Exception {
         var all = Repository.transactions();
         var symbols = tokenSymbolsFor(all);
-        var rows = all.stream().filter(t -> "ALL".equals(txFilter) || txFilter.equals(t.direction()))
+        var rows = all.stream().filter(directionFilter::matches)
                 .filter(t -> matchesTxFilters(t, symbols)).toList();
-        return txTableView ? TransactionRowsView.sortedForExport(rows, tableSort) : rows;
+        return historyView == HistoryView.TABLE ? TransactionRowsView.sortedForExport(rows, tableSort) : rows;
     }
 
     /**
@@ -546,7 +597,7 @@ final class TransactionsView {
 
     private void lookupIncomingTransaction() {
         try {
-            var networks = Repository.networks().stream().filter(n -> "EVM".equalsIgnoreCase(n.family())).toList();
+            var networks = Repository.networks().stream().filter(n -> n.familyType() == ChainFamily.EVM).toList();
             if (networks.isEmpty()) throw new IllegalStateException("Configure an EVM network first.");
             ComboBox<String> network = new ComboBox<>();
             network.getItems().setAll(networks.stream().map(Repository.Network::key).toList());
@@ -578,16 +629,17 @@ final class TransactionsView {
                     app.notifyStatus("Transaction lookup failed.");
                     app.error(rootMessage(failure));
                 } else {
-                    if (app.isCurrentPage("Transactions")) renderTransactionList(transactionList);
+                    if (app.isCurrentPage(Page.TRANSACTIONS)) renderTransactionList(transactionList);
                     String message = count == 0 ? "Matching transfers are already in history." : count + " incoming transfer(s) imported.";
                     app.notifyStatus(message);
-                    if (app.isCurrentPage("Transactions") && app.confirm("Incoming transfer found", message + "\nShow this hash in Transactions?")) {
-                        txFilter = "IN";
+                    if (app.isCurrentPage(Page.TRANSACTIONS) && app.confirm("Incoming transfer found", message + "\nShow this hash in Transactions?")) {
+                        directionFilter = DirectionFilter.INCOMING;
                         txSearch = value;
                         txNetworkFilter = selected.key();
-                        txAssetFilter = txStatusFilter = null;
+                        txAssetFilter = null;
+                        txStatusFilter = StatusFilter.ANY;
                         txFrom = txTo = null;
-                        app.showPage("Transactions");
+                        app.showPage(Page.TRANSACTIONS);
                     }
                 }
             }));
