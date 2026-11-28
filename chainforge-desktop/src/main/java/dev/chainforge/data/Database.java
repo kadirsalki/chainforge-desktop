@@ -42,18 +42,16 @@ public final class Database {
                 if (!hasDirection) s.execute("ALTER TABLE transactions ADD COLUMN direction TEXT DEFAULT 'OUT'");
                 s.execute("UPDATE transactions SET direction='OUT' WHERE direction IS NULL OR direction=''");
                 // Migration: outgoing transfers remember which simulation batch sent them (for the post-simulation summary).
-                boolean hasJob = false, hasTokenSymbol = false, hasRetrySource = false;
+                var transactionColumns = new java.util.HashSet<String>();
                 try (ResultSet cols = s.executeQuery("PRAGMA table_info(transactions)")) {
-                    while (cols.next()) {
-                        String column = cols.getString("name");
-                        if ("job_id".equalsIgnoreCase(column)) hasJob = true;
-                        if ("token_symbol".equalsIgnoreCase(column)) hasTokenSymbol = true;
-                        if ("retry_of".equalsIgnoreCase(column)) hasRetrySource = true;
-                    }
+                    while (cols.next()) transactionColumns.add(cols.getString("name").toLowerCase(java.util.Locale.ROOT));
                 }
-                if (!hasJob) s.execute("ALTER TABLE transactions ADD COLUMN job_id INTEGER");
-                if (!hasTokenSymbol) s.execute("ALTER TABLE transactions ADD COLUMN token_symbol TEXT");
-                if (!hasRetrySource) s.execute("ALTER TABLE transactions ADD COLUMN retry_of INTEGER");
+                if (!transactionColumns.contains("job_id")) s.execute("ALTER TABLE transactions ADD COLUMN job_id INTEGER");
+                if (!transactionColumns.contains("token_symbol")) s.execute("ALTER TABLE transactions ADD COLUMN token_symbol TEXT");
+                if (!transactionColumns.contains("retry_of")) s.execute("ALTER TABLE transactions ADD COLUMN retry_of INTEGER");
+                for (String column : new String[]{"submission_started_at", "broadcast_at", "resolved_at"}) {
+                    if (!transactionColumns.contains(column)) s.execute("ALTER TABLE transactions ADD COLUMN " + column + " TEXT");
+                }
                 s.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_retry_source ON transactions(retry_of) WHERE retry_of IS NOT NULL");
                 s.execute("CREATE INDEX IF NOT EXISTS idx_tx_job ON transactions(job_id)");
                 // One row per received (tx, wallet, asset); makes repeated syncs idempotent.
@@ -63,8 +61,14 @@ public final class Database {
                         CREATE TABLE IF NOT EXISTS simulation_templates(
                             name TEXT PRIMARY KEY COLLATE NOCASE, network_key TEXT NOT NULL, asset TEXT NOT NULL,
                             group_id INTEGER NOT NULL, min_amount TEXT NOT NULL, max_amount TEXT NOT NULL,
-                            min_delay TEXT NOT NULL, min_unit TEXT NOT NULL, max_delay TEXT NOT NULL, max_unit TEXT NOT NULL)
+                            min_delay TEXT NOT NULL, min_unit TEXT NOT NULL, max_delay TEXT NOT NULL, max_unit TEXT NOT NULL,
+                            bitcoin_batch INTEGER NOT NULL DEFAULT 0)
                         """);
+                boolean hasBitcoinBatch = false;
+                try (ResultSet cols = s.executeQuery("PRAGMA table_info(simulation_templates)")) {
+                    while (cols.next()) if ("bitcoin_batch".equalsIgnoreCase(cols.getString("name"))) hasBitcoinBatch = true;
+                }
+                if (!hasBitcoinBatch) s.execute("ALTER TABLE simulation_templates ADD COLUMN bitcoin_batch INTEGER NOT NULL DEFAULT 0");
                 s.execute("CREATE TABLE IF NOT EXISTS incoming_sync_history(network_key TEXT PRIMARY KEY, succeeded_at TEXT NOT NULL)");
                 s.execute("INSERT OR IGNORE INTO networks(name,family,network_key,chain_id,rpc_url,explorer_url,is_testnet) VALUES('Ethereum Sepolia','EVM','ethereum-sepolia','11155111','https://ethereum-sepolia-rpc.publicnode.com','https://sepolia.etherscan.io',1)");
                 s.execute("INSERT OR IGNORE INTO networks(name,family,network_key,chain_id,rpc_url,explorer_url,is_testnet) VALUES('Solana Devnet','SOLANA','solana-devnet',NULL,'https://api.devnet.solana.com','https://explorer.solana.com',1)");

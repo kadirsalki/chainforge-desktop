@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * XRP Ledger adapter (one instance per network): native XRP payments only. Talks to a rippled JSON-RPC
@@ -161,6 +162,12 @@ public final class XrpAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<TransferResult> transfer(String seed, String to, BigDecimal amount, String asset) {
+        return transfer(seed, to, amount, asset, ignored -> {});
+    }
+
+    @Override
+    public CompletableFuture<TransferResult> transfer(String seed, String to, BigDecimal amount, String asset,
+                                                      Consumer<String> onBroadcast) {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 requireXrp(asset);
@@ -218,6 +225,7 @@ public final class XrpAdapter implements ChainAdapter {
                 if (!applied && !claimedFee)
                     throw new IllegalStateException("XRPL rejected the payment: " + engine + " — " + engineMsg);
 
+                onBroadcast.accept(hash);
                 long deadline = System.currentTimeMillis() + CONFIRM_TIMEOUT_MS;
                 while (System.currentTimeMillis() < deadline) {
                     StatusResult s;

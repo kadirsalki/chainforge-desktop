@@ -31,19 +31,21 @@ final class SimulationPreflight {
 
     record SimulationPlan(Repository.Wallet wallet, Repository.Network network, ChainAdapter adapter,
                                   String asset, List<Repository.PlannedTransfer> transfers, long minDelay,
-                                  long maxDelay,
+                                  long maxDelay, boolean bitcoinBatch,
                                   BigDecimal total, BigDecimal assetBalance, BigDecimal nativeBalance, BigDecimal fee) {
     }
 
     SimulationPlan prepare(Repository.Wallet wallet, Repository.Network network, String asset,
                            long minDelay, long maxDelay, List<Repository.Recipient> recipients,
-                           BigDecimal low, BigDecimal high, List<Repository.Tx> retryRows) throws Exception {
+                           BigDecimal low, BigDecimal high, List<Repository.Tx> retryRows, boolean bitcoinBatch) throws Exception {
         Repository.Network latest = networkByKey(network.key());
         if (!latest.equals(network) || !latest.enabled() || !walletMatchesNetwork(wallet, latest)
                 || Repository.wallets().stream().noneMatch(candidate -> candidate.id() == wallet.id()))
             throw new IllegalStateException("The sender or network changed. Select them again.");
         String nativeAsset = nativeAssetFor(latest);
         ChainAdapter adapter = adapterFor.apply(latest);
+        if (bitcoinBatch && !(adapter instanceof BitcoinAdapter))
+            throw new IllegalArgumentException("Batch mode is only available for Bitcoin.");
         boolean token = adapter instanceof EvmAdapter && EvmAdapter.isToken(asset);
         if (!token && !nativeAsset.equalsIgnoreCase(asset))
             throw new IllegalArgumentException("Select a supported asset.");
@@ -99,15 +101,15 @@ final class SimulationPreflight {
         BigDecimal fee = switch (adapter) {
             case EvmAdapter evm -> evm.estimateBatchFee(wallet.address(), asset, decimals, transfers.stream()
                     .map(t -> new EvmAdapter.FeeTarget(t.address(), t.amount())).toList());
-            case BitcoinAdapter bitcoin -> bitcoin.estimateBatchFee(wallet.address(), transfers.stream()
-                    .map(Repository.PlannedTransfer::amount).toList());
+            case BitcoinAdapter bitcoin -> bitcoin.estimateSimulationFee(wallet.address(), transfers.stream()
+                    .map(t -> new BitcoinAdapter.Payment(t.address(), t.amount())).toList(), bitcoinBatch);
             case XrpAdapter xrp -> xrp.estimateBatchFee(wallet.address(), total, transfers.size());
             case SolanaAdapter solana -> solana.estimateBatchFee(transfers.size());
             default -> null;
         };
         if (fee != null && nativeBalance.compareTo(token ? fee : total.add(fee)) < 0)
             throw new IllegalArgumentException("Insufficient " + nativeAsset + " to cover estimated network fees.");
-        return new SimulationPlan(wallet, latest, adapter, asset, List.copyOf(transfers), minDelay, maxDelay,
+        return new SimulationPlan(wallet, latest, adapter, asset, List.copyOf(transfers), minDelay, maxDelay, bitcoinBatch,
                 total, assetBalance, nativeBalance, fee);
     }
 

@@ -7,10 +7,13 @@ import org.bitcoinj.base.Address;
 import org.bitcoinj.base.BitcoinNetwork;
 import org.bitcoinj.base.Coin;
 import org.bitcoinj.base.Sha256Hash;
+import org.bitcoinj.base.VarInt;
 import org.bitcoinj.core.Transaction;
+import org.bitcoinj.core.TransactionInput;
 import org.bitcoinj.core.TransactionOutPoint;
+import org.bitcoinj.core.TransactionOutput;
+import org.bitcoinj.core.TransactionWitness;
 import org.bitcoinj.crypto.ECKey;
-import org.bitcoinj.script.Script;
 import org.bitcoinj.script.ScriptBuilder;
 
 import java.math.BigDecimal;
@@ -30,6 +33,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Bitcoin adapter (testnet or mainnet, one instance per network): native BTC only, P2WPKH wallets, UTXO selection and fee-rate policy.
@@ -41,8 +45,8 @@ public final class BitcoinAdapter implements ChainAdapter {
     /** Standard dust limit for P2WPKH outputs. */
     private static final long DUST_SATS = 294;
     private static final long MAX_FEE_RATE = 200; // sat/vB safety cap
-    // Conservative vsize estimate: overhead 11 + 68 per P2WPKH input + 34 recipient + 31 change.
-    private static final int VB_OVERHEAD = 11, VB_INPUT = 68, VB_OUT_TO = 34, VB_OUT_CHANGE = 31;
+    private static final int MAX_STANDARD_VSIZE = 100_000;
+    private static final int VB_INPUT = 69, VB_OUT_CHANGE = 31;
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
@@ -234,37 +238,68 @@ public final class BitcoinAdapter implements ChainAdapter {
         return out;
     }
 
-    private static long fee(int inputs, boolean change, long rate) {
-        return (long) Math.ceil((VB_OVERHEAD + (double) VB_INPUT * inputs + VB_OUT_TO + (change ? VB_OUT_CHANGE : 0)) * rate);
+    public record Payment(String address, BigDecimal amount) {
     }
 
     private record CoinSelection(List<Utxo> inputs, long fee, long change) {
     }
 
-    private static CoinSelection selectCoins(List<Utxo> available, long sats, long rate) {
+    private static long virtualSize(int inputs, int outputs, long outputBytes) {
+        // Version, locktime, rounded witness marker/flag and both CompactSize counts.
+        return 9L + VarInt.sizeOf(inputs) + VarInt.sizeOf(outputs) + (long) VB_INPUT * inputs + outputBytes;
+    }
+
+    private static CoinSelection selectCoins(List<Utxo> available, List<TransactionOutput> outputs, long rate) {
+        long amount = 0, outputBytes = 0;
+        for (var output : outputs) {
+            amount = Math.addExact(amount, output.getValue().value);
+            outputBytes += output.messageSize();
+        }
+        if (virtualSize(1, outputs.size(), outputBytes) > MAX_STANDARD_VSIZE)
+            throw new IllegalArgumentException("Bitcoin transaction is too large. Select fewer recipients.");
         List<Utxo> inputs = new ArrayList<>();
         long total = 0;
         for (Utxo utxo : available) {
             inputs.add(utxo);
             total = Math.addExact(total, utxo.value());
-            long withChange = fee(inputs.size(), true, rate);
-            if (total - sats - withChange >= DUST_SATS)
-                return new CoinSelection(inputs, withChange, total - sats - withChange);
-            long noChange = fee(inputs.size(), false, rate);
-            if (total - sats >= noChange && total - sats - noChange < DUST_SATS)
-                return new CoinSelection(inputs, total - sats, 0);
+            long withChangeSize = virtualSize(inputs.size(), outputs.size() + 1, outputBytes + VB_OUT_CHANGE);
+            long withoutChangeSize = virtualSize(inputs.size(), outputs.size(), outputBytes);
+            if (withoutChangeSize > MAX_STANDARD_VSIZE)
+                throw new IllegalArgumentException("Bitcoin transaction is too large. Select fewer recipients or consolidate inputs.");
+            long withChange = withChangeSize * rate, withoutChange = withoutChangeSize * rate;
+            if (withChangeSize <= MAX_STANDARD_VSIZE && total - amount - withChange >= DUST_SATS)
+                return new CoinSelection(inputs, withChange, total - amount - withChange);
+            if (total - amount >= withoutChange && total - amount - withoutChange < DUST_SATS)
+                return new CoinSelection(inputs, total - amount, 0);
         }
         throw new IllegalStateException("Insufficient spendable BTC for amount plus fee at " + rate + " sat/vB.");
     }
 
-    public BigDecimal estimateBatchFee(String sender, List<BigDecimal> amounts) throws Exception {
+    private List<TransactionOutput> paymentOutputs(List<Payment> payments) {
+        if (payments.isEmpty()) throw new IllegalArgumentException("Select at least one Bitcoin recipient.");
+        List<TransactionOutput> outputs = new ArrayList<>();
+        for (Payment payment : payments) {
+            var address = BitcoinKeys.parseAddress(payment.address(), net);
+            long sats = payment.amount().movePointRight(8).longValueExact();
+            if (sats <= 0) throw new IllegalArgumentException("Bitcoin payments must be positive.");
+            var output = new TransactionOutput(null, Coin.ofSat(sats), address);
+            if (output.isDust())
+                throw new IllegalArgumentException("Bitcoin payment to " + payment.address() + " must be at least "
+                        + output.getMinNonDustValue().value + " sat.");
+            outputs.add(output);
+        }
+        return outputs;
+    }
+
+    public BigDecimal estimateSimulationFee(String sender, List<Payment> payments, boolean combined) throws Exception {
+        var outputs = paymentOutputs(payments);
         List<Utxo> available = spendable(sender);
-        long rate = feeRate(), estimated = 0;
+        long rate = feeRate();
+        if (combined) return BigDecimal.valueOf(selectCoins(available, outputs, rate).fee(), 8);
+        long estimated = 0;
         int changeIndex = 0;
-        for (BigDecimal amount : amounts) {
-            long sats = amount.movePointRight(8).longValueExact();
-            if (sats < DUST_SATS) throw new IllegalArgumentException("A planned Bitcoin transfer is below " + DUST_SATS + " sat.");
-            CoinSelection selection = selectCoins(available, sats, rate);
+        for (var output : outputs) {
+            CoinSelection selection = selectCoins(available, List.of(output), rate);
             estimated = Math.addExact(estimated, selection.fee());
             available.removeAll(selection.inputs());
             if (selection.change() > 0) available.add(new Utxo("estimated-change", changeIndex++, selection.change()));
@@ -275,67 +310,95 @@ public final class BitcoinAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset) {
+        return transfer(privateKey, to, amount, asset, ignored -> {});
+    }
+
+    @Override
+    public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset,
+                                                      Consumer<String> onBroadcast) {
+        return submitPayments(privateKey, List.of(new Payment(to, amount)), asset, onBroadcast);
+    }
+
+    public CompletableFuture<TransferResult> transferBatch(String privateKey, List<Payment> payments) {
+        return transferBatch(privateKey, payments, ignored -> {});
+    }
+
+    public CompletableFuture<TransferResult> transferBatch(String privateKey, List<Payment> payments,
+                                                           Consumer<String> onBroadcast) {
+        return submitPayments(privateKey, List.copyOf(payments), "BTC", onBroadcast);
+    }
+
+    private CompletableFuture<TransferResult> submitPayments(String privateKey, List<Payment> payments, String asset,
+                                                              Consumer<String> onBroadcast) {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 requireBtc(asset);
-                long sats = amount.movePointRight(8).setScale(0, RoundingMode.DOWN).longValueExact();
-                if (sats < DUST_SATS)
-                    throw new IllegalArgumentException("Amount is below the dust limit (" + DUST_SATS + " sat).");
                 ECKey key = BitcoinKeys.fromWif(privateKey, net);
-                Address recipient = BitcoinKeys.parseAddress(to, net);
                 String from = BitcoinKeys.address(key, net);
-                Script ownScript = ScriptBuilder.createP2WPKHOutputScript(key);
-                long rate = feeRate();
-
-                // Largest-first coin selection.
-                List<Utxo> all;
-                synchronized (this) {
-                    all = spendable(from);
-                }
-                CoinSelection selection = selectCoins(all, sats, rate);
-                var picked = selection.inputs();
-                long changeSats = selection.change(), feeSats = selection.fee();
-
-                Transaction tx = new Transaction();
-                tx.addOutput(Coin.ofSat(sats), recipient);
-                if (changeSats > 0) tx.addOutput(Coin.ofSat(changeSats), key.toAddress(org.bitcoinj.base.ScriptType.P2WPKH, net));
-                for (Utxo u : picked) {
-                    tx.addSignedInput(new TransactionOutPoint(u.vout(), Sha256Hash.wrap(u.txid())), ownScript, Coin.ofSat(u.value()), key);
-                }
+                var outputs = paymentOutputs(payments);
+                CoinSelection selection = selectCoins(spendable(from), outputs, feeRate());
+                Transaction tx = signedTransaction(outputs, selection, key);
+                if (tx.getWeight() > MAX_STANDARD_VSIZE * 4)
+                    throw new IllegalArgumentException("Bitcoin transaction is too large. Select fewer recipients.");
                 String txid = tx.getTxId().toString();
                 String raw = HexFormat.of().formatHex(tx.serialize());
-
-                HttpResponse<String> res = send(req("/tx").header("Content-Type", "text/plain").POST(HttpRequest.BodyPublishers.ofString(raw)).build());
+                HttpResponse<String> res;
+                try {
+                    res = send(req("/tx").header("Content-Type", "text/plain").POST(HttpRequest.BodyPublishers.ofString(raw)).build());
+                } catch (Exception e) {
+                    if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                    return new TransferResult(txid, "UNKNOWN", selection.fee() + " sat", e.getMessage());
+                }
+                if (res.statusCode() == 429 || res.statusCode() >= 500)
+                    return new TransferResult(txid, "UNKNOWN", selection.fee() + " sat", "Bitcoin broadcast response: HTTP " + res.statusCode());
                 if (res.statusCode() < 200 || res.statusCode() >= 300) {
                     String body = res.body() == null ? "" : res.body();
                     String lower = body.toLowerCase(java.util.Locale.ROOT);
-                    // A retry after a timeout can find the first attempt already accepted: same txid, so that is a success.
                     boolean alreadyKnown = lower.contains("already in") || lower.contains("txn-already-known") || lower.contains("already known");
                     if (!alreadyKnown) {
                         if (lower.contains("too-long-mempool-chain") || lower.contains("too many unconfirmed") || lower.contains("ancestor"))
-                            throw new IllegalStateException("Bitcoin mempool chain limit reached: a wallet can have about 25 chained unconfirmed transfers. "
-                                    + "Wait for the next block (~10 min) and continue with the remaining recipients. Details: " + body);
+                            throw new IllegalStateException("Bitcoin mempool chain limit reached. Wait for a block before continuing. Details: " + body);
                         throw new IllegalStateException("Bitcoin broadcast rejected (HTTP " + res.statusCode() + "): " + body);
                     }
                 }
 
                 synchronized (this) {
                     var walletChange = recentChange.computeIfAbsent(from, address -> new HashMap<>());
-                    for (Utxo u : picked) {
-                        recentlySpent.add(u.key());
-                        walletChange.remove(u.key());
+                    for (Utxo utxo : selection.inputs()) {
+                        recentlySpent.add(utxo.key());
+                        walletChange.remove(utxo.key());
                     }
-                    if (changeSats > 0) {
-                        Utxo c = new Utxo(txid, 1, changeSats);
-                        walletChange.put(c.key(), c);
+                    if (selection.change() > 0) {
+                        Utxo change = new Utxo(txid, outputs.size(), selection.change());
+                        walletChange.put(change.key(), change);
                     }
                 }
-                // A Bitcoin block takes ~10 minutes; confirmation is tracked afterwards via checkTransactionStatus.
-                return new TransferResult(txid, "PENDING", feeSats + " sat");
+                onBroadcast.accept(txid);
+                return new TransferResult(txid, "PENDING", selection.fee() + " sat");
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
         });
+    }
+
+    private Transaction signedTransaction(List<TransactionOutput> outputs, CoinSelection selection, ECKey key) {
+        Transaction tx = new Transaction();
+        for (var output : outputs) tx.addOutput(output.getValue(), output.getScriptPubKey());
+        if (selection.change() > 0)
+            tx.addOutput(Coin.ofSat(selection.change()), key.toAddress(org.bitcoinj.base.ScriptType.P2WPKH, net));
+
+        // SIGHASH_ALL commits to all outpoints and outputs. Build them before signing any input.
+        for (Utxo utxo : selection.inputs()) {
+            var outpoint = new TransactionOutPoint(utxo.vout(), Sha256Hash.wrap(utxo.txid()));
+            tx.addInput(new TransactionInput(tx, new byte[0], outpoint, Coin.ofSat(utxo.value())));
+        }
+        var scriptCode = ScriptBuilder.createP2PKHOutputScript(key);
+        for (int index = 0; index < selection.inputs().size(); index++) {
+            var signature = tx.calculateWitnessSignature(index, key, scriptCode,
+                    Coin.ofSat(selection.inputs().get(index).value()), Transaction.SigHash.ALL, false);
+            tx.replaceInput(index, tx.getInput(index).withWitness(TransactionWitness.redeemP2WPKH(signature, key)));
+        }
+        return tx;
     }
 
     @Override

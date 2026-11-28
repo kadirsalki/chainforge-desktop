@@ -30,6 +30,9 @@ final class TransactionHistory {
     record SyncResult(int updated, int checked, List<String> problems) {
     }
 
+    private record TransactionKey(String network, String hash) {
+    }
+
     boolean pollPending() {
         boolean changed = false;
         try {
@@ -40,18 +43,24 @@ final class TransactionHistory {
                 } catch (Exception ignored) {
                 }
             }
+            Map<TransactionKey, ChainAdapter.StatusResult> results = new HashMap<>();
             for (var tx : Repository.transactions()) {
                 String current = safe(tx.status()).toUpperCase(Locale.ROOT);
-                if (!"PENDING".equals(current) && !"SUBMITTED".equals(current)) continue;
                 if (tx.hash() == null || tx.hash().isBlank()) continue;
+                boolean bitcoinOutput = "BTC".equalsIgnoreCase(tx.asset()) && "OUT".equals(tx.direction());
+                boolean unknown = "UNKNOWN".equals(current);
+                if (!"PENDING".equals(current) && !"SUBMITTED".equals(current) && !unknown) continue;
                 ChainAdapter adapter = byKey.get(tx.network());
                 if (adapter == null) continue;
                 try {
-                    ChainAdapter.StatusResult result = adapter.checkTransactionStatus(tx.hash()).join();
+                    var key = new TransactionKey(tx.network(), tx.hash());
+                    ChainAdapter.StatusResult result = results.computeIfAbsent(key, ignored -> adapter.checkTransactionStatus(tx.hash()).join());
                     String next = safe(result.status()).toUpperCase(Locale.ROOT);
+                    if (unknown && !"CONFIRMED".equals(next) && !"SUCCESS".equals(next) && !"FAILED".equals(next)) continue;
                     String fee = result.fee() != null ? result.fee() : tx.fee();
                     if (!next.equals(current) || !Objects.equals(fee, tx.fee()) || !Objects.equals(result.error(), tx.error())) {
-                        changed |= Repository.updatePolledTransaction(tx, next, fee, result.error());
+                        changed |= bitcoinOutput ? Repository.updatePolledBitcoinOutputs(tx, next, fee, result.error())
+                                : Repository.updatePolledTransaction(tx, next, fee, result.error());
                     }
                 } catch (Exception ignored) {/* transient RPC failure: keep the last known status */}
             }

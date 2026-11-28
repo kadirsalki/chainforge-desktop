@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * Native SOL transfers on one configured Solana network (devnet, mainnet-beta, ...). Private key is a Base58-encoded 64-byte keypair.
@@ -133,6 +134,12 @@ public final class SolanaAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset) {
+        return transfer(privateKey, to, amount, asset, ignored -> {});
+    }
+
+    @Override
+    public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset,
+                                                      Consumer<String> onBroadcast) {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 if (!"SOL".equalsIgnoreCase(asset))
@@ -145,6 +152,7 @@ public final class SolanaAdapter implements ChainAdapter {
                 tx.addInstruction(SystemProgram.transfer(signer.getPublicKey(), recipient, lamports));
                 RpcClient rpc = client();
                 String signature = rpc.getApi().sendTransaction(tx, signer);
+                if (signature != null && !signature.isBlank()) onBroadcast.accept(signature);
                 // Poll the canonical signature-status RPC. Never mark a submitted tx as confirmed by assumption.
                 long deadline = System.currentTimeMillis() + 45_000L;
                 while (System.currentTimeMillis() < deadline) {

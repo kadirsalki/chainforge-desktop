@@ -147,3 +147,24 @@
     -fx-max-height: 32;
     -fx-padding: 0 11;
 }
+
+.simulation-timeline .timeline-scroll, .simulation-timeline .timeline-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+.timeline-row {-fx-border-color: #29384d; -fx-border-width: 1 0 0 0;}
+.timeline-path {-fx-stroke: #778ba9; -fx-stroke-width: 1.5; -fx-fill: transparent;}
+.timeline-waiting {-fx-stroke: #e0a95a; -fx-stroke-width: 1.5; -fx-stroke-dash-array: 5 4;}
+.timeline-dot {-fx-min-width: 9; -fx-min-height: 9; -fx-max-width: 9; -fx-max-height: 9; -fx-background-radius: 9;}
+.content .simulation-timeline .timeline-point {
+    -fx-min-width: 14; -fx-pref-width: 14; -fx-max-width: 14;
+    -fx-min-height: 14; -fx-pref-height: 14; -fx-max-height: 14;
+    -fx-background-radius: 14; -fx-border-radius: 14; -fx-padding: 0;
+}
+.timeline-started {-fx-background-color: #93a6c1;}
+.timeline-broadcast {-fx-background-color: #84aaff;}
+.timeline-confirmed {-fx-background-color: #55d7a8;}
+.timeline-failed {-fx-background-color: #ff899b;}
+.content .simulation-timeline .timeline-lane {
+    -fx-alignment: center-left; -fx-background-color: #1b293b; -fx-background-radius: 6;
+    -fx-text-fill: #dce5f2; -fx-font-size: 11px; -fx-padding: 0 8;
+}

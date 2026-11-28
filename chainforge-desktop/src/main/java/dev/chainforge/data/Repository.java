@@ -219,11 +219,38 @@ public final class Repository {
         return out;
     }
 
+    public record TimedTransfer(Tx transaction, String submissionStartedAt, String broadcastAt, String resolvedAt) {
+    }
+
+    public static List<TimedTransfer> timedTransfersForJob(long jobId) throws SQLException {
+        var rows = new ArrayList<TimedTransfer>();
+        try (var c = Database.connect(); var p = c.prepareStatement("SELECT * FROM transactions WHERE job_id=? ORDER BY id")) {
+            p.setLong(1, jobId);
+            try (var r = p.executeQuery()) {
+                while (r.next()) rows.add(new TimedTransfer(txFrom(r), r.getString("submission_started_at"),
+                        r.getString("broadcast_at"), r.getString("resolved_at")));
+            }
+        }
+        return rows;
+    }
+
+    public static void markSimulationBroadcast(long transactionId, Long batchJobId, String hash) throws SQLException {
+        try (var c = Database.connect(); var p = c.prepareStatement("""
+                UPDATE transactions SET tx_hash=?1, broadcast_at=COALESCE(broadcast_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                WHERE status='SUBMITTING' AND (id=?2 OR job_id=?3)
+                """)) {
+            p.setString(1, hash);
+            p.setLong(2, transactionId);
+            p.setObject(3, batchJobId);
+            p.executeUpdate();
+        }
+    }
+
     public record SimJob(long id, String network, String status, int recipients, String config, String created) {
     }
 
     public record SimulationTemplate(String name, String network, String asset, long groupId, String minAmount,
-                                     String maxAmount, String minDelay, String minUnit, String maxDelay, String maxUnit) {
+                                     String maxAmount, String minDelay, String minUnit, String maxDelay, String maxUnit, boolean bitcoinBatch) {
         @Override
         public String toString() {
             return name;
@@ -236,15 +263,15 @@ public final class Repository {
              var r = s.executeQuery("SELECT * FROM simulation_templates ORDER BY name")) {
             while (r.next()) templates.add(new SimulationTemplate(r.getString("name"), r.getString("network_key"),
                     r.getString("asset"), r.getLong("group_id"), r.getString("min_amount"), r.getString("max_amount"),
-                    r.getString("min_delay"), r.getString("min_unit"), r.getString("max_delay"), r.getString("max_unit")));
+                    r.getString("min_delay"), r.getString("min_unit"), r.getString("max_delay"), r.getString("max_unit"), r.getBoolean("bitcoin_batch")));
         }
         return templates;
     }
 
     public static void saveSimulationTemplate(SimulationTemplate t) throws SQLException {
         try (var c = Database.connect(); var p = c.prepareStatement("""
-                INSERT INTO simulation_templates(name,network_key,asset,group_id,min_amount,max_amount,min_delay,min_unit,max_delay,max_unit)
-                VALUES(?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO simulation_templates(name,network_key,asset,group_id,min_amount,max_amount,min_delay,min_unit,max_delay,max_unit,bitcoin_batch)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)
                 """)) {
             p.setString(1, t.name());
             p.setString(2, t.network());
@@ -256,6 +283,7 @@ public final class Repository {
             p.setString(8, t.minUnit());
             p.setString(9, t.maxDelay());
             p.setString(10, t.maxUnit());
+            p.setBoolean(11, t.bitcoinBatch());
             p.executeUpdate();
         }
     }
@@ -355,7 +383,12 @@ public final class Repository {
     }
 
     public static void updateTx(long id, String hash, String fee, String status, String error) throws SQLException {
-        try (var c = Database.connect(); var p = c.prepareStatement("UPDATE transactions SET tx_hash=?,fee=?,status=?,error=? WHERE id=?")) {
+        try (var c = Database.connect(); var p = c.prepareStatement("""
+                UPDATE transactions SET tx_hash=COALESCE(?1,tx_hash),fee=?2,status=?3,error=?4,
+                    resolved_at=CASE WHEN job_id IS NOT NULL AND ?3 IN ('CONFIRMED','SUCCESS','FAILED')
+                        THEN COALESCE(resolved_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE resolved_at END
+                WHERE id=?5
+                """)) {
             p.setString(1, hash);
             p.setString(2, fee);
             p.setString(3, status);
@@ -496,7 +529,7 @@ public final class Repository {
 
     public static boolean claimPlannedTransfer(long id) throws SQLException {
         try (var c = Database.connect(); var p = c.prepareStatement("""
-                UPDATE transactions SET status='SUBMITTING'
+                UPDATE transactions SET status='SUBMITTING',submission_started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                 WHERE id=?1 AND status='PLANNED'
                   AND NOT EXISTS (SELECT 1 FROM transactions retry WHERE retry.retry_of=?1)
                 """)) {
@@ -505,9 +538,77 @@ public final class Repository {
         }
     }
 
+    public static void claimBitcoinBatch(long jobId, int outputCount) throws SQLException {
+        try (var c = Database.connect(); var p = c.prepareStatement("""
+                WITH eligible AS MATERIALIZED (
+                    SELECT COUNT(*) FROM transactions WHERE job_id=?1
+                    HAVING COUNT(*)=?2 AND COUNT(*)=SUM(
+                        status='PLANNED' AND NOT EXISTS (SELECT 1 FROM transactions AS retry WHERE retry.retry_of=transactions.id)
+                    )
+                )
+                UPDATE transactions SET status='SUBMITTING',submission_started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                WHERE job_id=?1 AND EXISTS (SELECT 1 FROM eligible)
+                """)) {
+            p.setLong(1, jobId);
+            p.setInt(2, outputCount);
+            if (p.executeUpdate() != outputCount)
+                throw new SQLException("The Bitcoin batch has already been claimed or an output was retried.");
+        }
+    }
+
+    public static void recordBitcoinBatch(long jobId, int outputCount, String hash, String fee, String status, String error) throws SQLException {
+        try (var c = Database.connect(); var p = c.prepareStatement("""
+                WITH eligible AS MATERIALIZED (
+                    SELECT MIN(id) AS first_id FROM transactions WHERE job_id=?1
+                    HAVING COUNT(*)=?6 AND COUNT(*)=SUM(status='SUBMITTING')
+                )
+                UPDATE transactions SET tx_hash=COALESCE(?2,tx_hash),status=?3,error=?4,
+                    resolved_at=CASE WHEN ?3 IN ('CONFIRMED','SUCCESS','FAILED')
+                        THEN COALESCE(resolved_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE resolved_at END,
+                    fee=CASE
+                    WHEN id=(SELECT first_id FROM eligible) THEN ?5 ELSE NULL END
+                WHERE job_id=?1 AND EXISTS (SELECT 1 FROM eligible)
+                """)) {
+            p.setLong(1, jobId);
+            p.setString(2, hash);
+            p.setString(3, status);
+            p.setString(4, error);
+            p.setString(5, fee);
+            p.setInt(6, outputCount);
+            if (p.executeUpdate() != outputCount) throw new SQLException("Could not record all Bitcoin outputs.");
+        }
+    }
+
+    public static boolean updatePolledBitcoinOutputs(Tx previous, String status, String fee, String error) throws SQLException {
+        try (var c = Database.connect(); var p = c.prepareStatement("""
+                WITH payment AS (SELECT job_id FROM transactions WHERE id=?1)
+                UPDATE transactions SET status=?2,error=?3,
+                    resolved_at=CASE WHEN job_id IS NOT NULL AND ?2 IN ('CONFIRMED','SUCCESS','FAILED')
+                        THEN COALESCE(resolved_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE resolved_at END,
+                    fee=CASE
+                    WHEN id=(SELECT MIN(id) FROM transactions
+                      WHERE job_id=(SELECT job_id FROM payment) AND tx_hash=?4) THEN COALESCE(?5,fee)
+                    WHEN (SELECT job_id FROM payment) IS NULL THEN COALESCE(?5,fee)
+                    ELSE NULL END
+                WHERE tx_hash=?4 AND status=?6 AND direction='OUT'
+                  AND (id=?1 OR job_id=(SELECT job_id FROM payment))
+                """)) {
+            p.setLong(1, previous.id());
+            p.setString(2, status);
+            p.setString(3, error);
+            p.setString(4, previous.hash());
+            p.setString(5, fee);
+            p.setString(6, previous.status());
+            return p.executeUpdate() > 0;
+        }
+    }
+
     public static boolean updatePolledTransaction(Tx previous, String status, String fee, String error) throws SQLException {
         try (var c = Database.connect(); var p = c.prepareStatement("""
-                UPDATE transactions SET status=?,fee=?,error=? WHERE id=? AND status=? AND tx_hash=?
+                UPDATE transactions SET status=?1,fee=?2,error=?3,
+                    resolved_at=CASE WHEN job_id IS NOT NULL AND ?1 IN ('CONFIRMED','SUCCESS','FAILED')
+                        THEN COALESCE(resolved_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE resolved_at END
+                WHERE id=?4 AND status=?5 AND tx_hash=?6
                 """)) {
             p.setString(1, status);
             p.setString(2, fee);

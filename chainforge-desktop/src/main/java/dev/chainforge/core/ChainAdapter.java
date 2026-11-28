@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * Chain-neutral API. Chain-specific address, fee and signing rules stay inside each adapter.
@@ -16,6 +17,12 @@ public interface ChainAdapter {
     CompletableFuture<String> getBalance(String address, String asset);
 
     CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset);
+
+    /** Reports the transaction hash when broadcast is acknowledged, before waiting for confirmation. */
+    default CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset,
+                                                       Consumer<String> onBroadcast) {
+        return transfer(privateKey, to, amount, asset);
+    }
 
     CompletableFuture<StatusResult> checkTransactionStatus(String hash);
 

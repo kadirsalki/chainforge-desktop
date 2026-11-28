@@ -110,6 +110,21 @@ final class SimulationsView {
 
     private final SimulationLock simulationLock = new SimulationLock();
 
+    private enum BitcoinTransferType {
+        SINGLE("Single"), BATCH("Batch");
+
+        private final String label;
+
+        BitcoinTransferType(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     private enum DelayUnit {
         MILLISECONDS("Milliseconds (ms)", 1),
         SECONDS("Seconds (s)", 1000);
@@ -230,6 +245,14 @@ final class SimulationsView {
         ComboBox<DelayUnit> maxDelayUnit = delayUnitSelector();
         ComboBox<String> asset = new ComboBox<>();
         asset.setMaxWidth(Double.MAX_VALUE);
+        ComboBox<BitcoinTransferType> bitcoinType = new ComboBox<>();
+        bitcoinType.getItems().setAll(BitcoinTransferType.values());
+        bitcoinType.setValue(BitcoinTransferType.SINGLE);
+        var isBitcoin = javafx.beans.binding.Bindings.createBooleanBinding(
+                () -> network.getValue() != null && "BITCOIN".equalsIgnoreCase(network.getValue().family())
+                        && "BTC".equals(asset.getValue()),
+                network.valueProperty(), asset.valueProperty());
+        var isBatch = isBitcoin.and(bitcoinType.valueProperty().isEqualTo(BitcoinTransferType.BATCH));
         asset.setCellFactory(lv -> new ListCell<>() {
             protected void updateItem(String a, boolean empty) {
                 super.updateItem(a, empty);
@@ -312,13 +335,14 @@ final class SimulationsView {
                 if (name.isEmpty()) return;
                 var low = new BigDecimal(min.getText().trim());
                 var high = new BigDecimal(max.getText().trim());
-                long delayLow = minDelayUnit.getValue().parseMillis(minDelay.getText());
-                long delayHigh = maxDelayUnit.getValue().parseMillis(maxDelay.getText());
+                boolean bitcoinBatch = isBatch.get();
+                long delayLow = bitcoinBatch ? 0 : minDelayUnit.getValue().parseMillis(minDelay.getText());
+                long delayHigh = bitcoinBatch ? 0 : maxDelayUnit.getValue().parseMillis(maxDelay.getText());
                 if (low.signum() <= 0 || high.compareTo(low) < 0 || delayLow < 0 || delayHigh < delayLow)
                     throw new IllegalArgumentException("Check the amount and delay ranges before saving.");
                 var template = new Repository.SimulationTemplate(name, network.getValue().key(), asset.getValue(),
                         group.getValue().id(), min.getText(), max.getText(), minDelay.getText(), minDelayUnit.getValue().name(),
-                        maxDelay.getText(), maxDelayUnit.getValue().name());
+                        maxDelay.getText(), maxDelayUnit.getValue().name(), bitcoinBatch);
                 Repository.saveSimulationTemplate(template);
                 templates.getItems().setAll(Repository.simulationTemplates());
                 templates.setValue(template);
@@ -346,6 +370,7 @@ final class SimulationsView {
                 maxDelay.setText(template.maxDelay());
                 minDelayUnit.setValue(DelayUnit.valueOf(template.minUnit()));
                 maxDelayUnit.setValue(DelayUnit.valueOf(template.maxUnit()));
+                bitcoinType.setValue(template.bitcoinBatch() ? BitcoinTransferType.BATCH : BitcoinTransferType.SINGLE);
                 recips.getSelectionModel().clearSelection();
                 app.notifyStatus("Template loaded. Select recipients before review.");
             } catch (Exception ex) {
@@ -380,9 +405,27 @@ final class SimulationsView {
         configGrid.add(fieldCard("Asset", asset), 1, 1);
         configGrid.add(fieldCard("Minimum amount", min), 0, 2);
         configGrid.add(fieldCard("Maximum amount", max), 1, 2);
-        configGrid.add(fieldCard("Minimum delay", minDelayUnit, minDelay), 0, 3);
-        configGrid.add(fieldCard("Maximum delay", maxDelayUnit, maxDelay), 1, 3);
-        configGrid.add(tokenMeta, 0, 4, 2, 1);
+        VBox minDelayField = fieldCard("Minimum delay", minDelayUnit, minDelay);
+        VBox maxDelayField = fieldCard("Maximum delay", maxDelayUnit, maxDelay);
+        VBox bitcoinTypeField = fieldCard("Bitcoin transfer type", bitcoinType);
+        Label bitcoinTypeHint = muted("");
+        bitcoinTypeHint.setWrapText(true);
+        bitcoinTypeField.visibleProperty().bind(isBitcoin);
+        bitcoinTypeField.managedProperty().bind(isBitcoin);
+        bitcoinTypeHint.visibleProperty().bind(isBitcoin);
+        bitcoinTypeHint.managedProperty().bind(isBitcoin);
+        bitcoinTypeHint.textProperty().bind(javafx.beans.binding.Bindings.when(isBatch)
+                .then("One transaction with one output per recipient. Delay and pilot options do not apply.")
+                .otherwise("One transaction per recipient."));
+        for (VBox field : List.of(minDelayField, maxDelayField)) {
+            field.visibleProperty().bind(isBatch.not());
+            field.managedProperty().bind(isBatch.not());
+        }
+        configGrid.add(minDelayField, 0, 3);
+        configGrid.add(maxDelayField, 1, 3);
+        configGrid.add(bitcoinTypeField, 0, 4, 2, 1);
+        configGrid.add(bitcoinTypeHint, 0, 5, 2, 1);
+        configGrid.add(tokenMeta, 0, 6, 2, 1);
         config.getChildren().add(configGrid);
         VBox targets = panel();
         targets.getChildren().addAll(section("RECIPIENT BATCH"), muted("Select recipients from the chosen network and group."), recips);
@@ -408,7 +451,7 @@ final class SimulationsView {
         Button start = primary("Review simulation", () -> reviewSimulation(
                 wallet.getValue(), network.getValue(), group.getValue(), min.getText(), max.getText(),
                 minDelay.getText(), minDelayUnit.getValue(), maxDelay.getText(), maxDelayUnit.getValue(),
-                asset.getValue(), new ArrayList<>(recips.getSelectionModel().getSelectedItems())));
+                asset.getValue(), isBatch.get(), new ArrayList<>(recips.getSelectionModel().getSelectedItems())));
         Button stop = new Button("■ Stop after current transfer");
         stop.getStyleClass().add("secondary");
         stop.setOnAction(e -> {
@@ -461,7 +504,8 @@ final class SimulationsView {
                     delayHigh = Long.parseLong(range[1]);
                 }
             }
-            prepareSimulation(wallet, network, first.asset(), delayLow, delayHigh, List.of(), null, null, eligible);
+            boolean bitcoinBatch = "BTC".equalsIgnoreCase(first.asset()) && Arrays.asList(safe(job.config()).split(";")).contains("bitcoinBatch=true");
+            prepareSimulation(wallet, network, first.asset(), delayLow, delayHigh, List.of(), null, null, eligible, bitcoinBatch);
         } catch (Exception e) {
             app.error(rootMessage(e));
         }
@@ -485,7 +529,7 @@ final class SimulationsView {
 
     private void reviewSimulation(Repository.Wallet wallet, Repository.Network network, Repository.RecipientGroup group,
                                   String min, String max, String minDelay, DelayUnit minUnit,
-                                  String maxDelay, DelayUnit maxUnit, String asset, List<Repository.Recipient> recipients) {
+                                  String maxDelay, DelayUnit maxUnit, String asset, boolean bitcoinBatch, List<Repository.Recipient> recipients) {
         try {
             if (wallet == null || network == null || group == null || asset == null)
                 throw new IllegalArgumentException("Select a network, sender wallet, recipient group and asset.");
@@ -495,10 +539,11 @@ final class SimulationsView {
                 if (!network.key().equals(recipient.network()) || group.id() != recipient.groupId())
                     throw new IllegalArgumentException("One or more recipients belong to a different network or group.");
             BigDecimal low = new BigDecimal(min.trim()), high = new BigDecimal(max.trim());
-            long delayLow = minUnit.parseMillis(minDelay), delayHigh = maxUnit.parseMillis(maxDelay);
+            long delayLow = bitcoinBatch ? 0 : minUnit.parseMillis(minDelay);
+            long delayHigh = bitcoinBatch ? 0 : maxUnit.parseMillis(maxDelay);
             if (low.signum() <= 0 || high.compareTo(low) < 0 || delayLow < 0 || delayHigh < delayLow)
                 throw new IllegalArgumentException("Check the amount and delay ranges.");
-            prepareSimulation(wallet, network, asset, delayLow, delayHigh, recipients, low, high, List.of());
+            prepareSimulation(wallet, network, asset, delayLow, delayHigh, recipients, low, high, List.of(), bitcoinBatch);
         } catch (Exception e) {
             app.error(rootMessage(e));
         }
@@ -506,7 +551,7 @@ final class SimulationsView {
 
     private void prepareSimulation(Repository.Wallet wallet, Repository.Network network, String asset,
                                    long minDelay, long maxDelay, List<Repository.Recipient> recipients,
-                                   BigDecimal low, BigDecimal high, List<Repository.Tx> retryRows) {
+                                   BigDecimal low, BigDecimal high, List<Repository.Tx> retryRows, boolean bitcoinBatch) {
         if (!simulationLock.tryAcquire()) {
             app.error("A simulation is already being reviewed or executed.");
             return;
@@ -516,7 +561,7 @@ final class SimulationsView {
         app.notifyStatus("Checking balances, recipients and fees…");
         CompletableFuture.supplyAsync(() -> {
             try {
-                return preflight.prepare(wallet, network, asset, minDelay, maxDelay, recipients, low, high, retryRows);
+                return preflight.prepare(wallet, network, asset, minDelay, maxDelay, recipients, low, high, retryRows, bitcoinBatch);
             } catch (Exception e) {
                 throw new java.util.concurrent.CompletionException(e);
             }
@@ -552,6 +597,8 @@ final class SimulationsView {
         review.setHeaderText(network.name() + (network.testnet() ? " · Testnet" : " · Mainnet / real funds"));
         CheckBox pilot = new CheckBox("Send to the first recipient and wait for confirmation before continuing");
         pilot.setDisable(plan.transfers().size() < 2);
+        pilot.setVisible(!plan.bitcoinBatch());
+        pilot.setManaged(!plan.bitcoinBatch());
         var rows = new ListView<String>();
         for (var transfer : plan.transfers())
             rows.getItems().add(recipientDisplay(transfer.address()) + "   ·   " + formatAmount(transfer.amount()));
@@ -563,10 +610,13 @@ final class SimulationsView {
                 + "\n" + plan.transfers().size() + " recipients · Total " + formatAmount(plan.total())
                 + "\nAsset balance: " + formatAmount(plan.assetBalance())
                 + " · Fee balance: " + formatAmount(plan.nativeBalance()) + " " + nativeAsset
-                + "\n" + fee + "\nDelay: " + plan.minDelay() + "–" + plan.maxDelay() + " ms");
+                + "\n" + fee + (plan.bitcoinBatch()
+                        ? "\nBitcoin Batch: one transaction with " + plan.transfers().size() + " recipient output(s)"
+                        : (plan.adapter() instanceof BitcoinAdapter ? "\nBitcoin Single: one transaction per recipient" : "")
+                          + "\nDelay: " + plan.minDelay() + "–" + plan.maxDelay() + " ms"));
         details.setWrapText(true);
         String warning = "Network fees can change before submission.";
-        if (plan.adapter() instanceof BitcoinAdapter && plan.transfers().size() > 25)
+        if (plan.adapter() instanceof BitcoinAdapter && !plan.bitcoinBatch() && plan.transfers().size() > 25)
             warning += " Unconfirmed change may limit how many Bitcoin transfers can be sent before a block confirms.";
         Label warningLabel = new Label(warning);
         warningLabel.getStyleClass().add("text-warning");
@@ -617,7 +667,8 @@ final class SimulationsView {
             String stopped = null;
             try {
                 jobId = Repository.createSimulationJob(plan.network().key(), plan.wallet().address(), plan.asset(),
-                        plan.transfers(), "delayMs=" + plan.minDelay() + ".." + plan.maxDelay() + ";pilot=" + pilot);
+                        plan.transfers(), "delayMs=" + plan.minDelay() + ".." + plan.maxDelay() + ";pilot=" + pilot
+                                + ";bitcoinBatch=" + plan.bitcoinBatch());
                 var rows = Repository.txsForJob(jobId);
                 if (rows.size() != plan.transfers().size())
                     throw new IllegalStateException("Saved plan is incomplete.");
@@ -627,51 +678,74 @@ final class SimulationsView {
                     applySimState();
                 });
                 Random random = new SecureRandom();
-                for (var row : rows) {
+                List<List<Repository.Tx>> submissions = plan.bitcoinBatch() ? List.of(rows) : rows.stream().map(List::of).toList();
+                for (var submission : submissions) {
                     if (stopRequested) break;
                     if (!networkByKey(plan.network().key()).equals(plan.network()))
                         throw new IllegalStateException("The network changed. Review the remaining transfers before sending.");
-                    if (!Repository.claimPlannedTransfer(row.id()))
+                    var row = submission.getFirst();
+                    int count = submission.size();
+                    if (plan.bitcoinBatch()) Repository.claimBitcoinBatch(job, count);
+                    else if (!Repository.claimPlannedTransfer(row.id()))
                         throw new IllegalStateException("A planned transfer has already been claimed or retried.");
-                    int waiting = pending + 1;
+                    int waiting = pending + count;
                     Platform.runLater(() -> {
                         sim.pending = waiting;
-                        sim.progress = "Submitting " + row.amount() + " to " + shortRecipient(row.to());
+                        sim.progress = plan.bitcoinBatch() ? "Submitting one Bitcoin transaction to " + count + " recipient(s)"
+                                : "Submitting " + row.amount() + " to " + shortRecipient(row.to());
                         applySimState();
                     });
+                    java.util.function.Consumer<String> onBroadcast = hash -> {
+                        try {
+                            Repository.markSimulationBroadcast(row.id(), plan.bitcoinBatch() ? job : null, hash);
+                            Platform.runLater(() -> {
+                                sim.progress = "Broadcast accepted · awaiting confirmation · " + shortHash(hash);
+                                applySimState();
+                            });
+                        } catch (Exception e) {
+                            Platform.runLater(() -> app.notifyStatus("Could not save transaction timing."));
+                        }
+                    };
                     ChainAdapter.TransferResult result;
                     try {
-                        result = plan.adapter().transfer(key, simulationDestination(plan.network(), row.to()),
-                                new BigDecimal(row.amount()), plan.asset()).join();
+                        if (plan.bitcoinBatch()) {
+                            result = ((BitcoinAdapter) plan.adapter()).transferBatch(key, submission.stream()
+                                    .map(output -> new BitcoinAdapter.Payment(output.to(), new BigDecimal(output.amount())))
+                                    .toList(), onBroadcast).join();
+                        } else {
+                            result = plan.adapter().transfer(key, simulationDestination(plan.network(), row.to()),
+                                    new BigDecimal(row.amount()), plan.asset(), onBroadcast).join();
+                        }
                     } catch (Exception e) {
-                        Repository.updateTx(row.id(), null, null, "UNKNOWN", rootMessage(e));
-                        pending++;
-                        processed++;
-                        stopped = "Submission outcome unknown. Check the wallet history before retrying.";
-                        break;
+                        result = new ChainAdapter.TransferResult(null, "UNKNOWN", null, rootMessage(e));
                     }
-                    Repository.updateTx(row.id(), result.hash(), result.fee(), result.status(), result.error());
-                    processed++;
+                    if (plan.bitcoinBatch()) Repository.recordBitcoinBatch(job, count, result.hash(), result.fee(), result.status(), result.error());
+                    else Repository.updateTx(row.id(), result.hash(), result.fee(), result.status(), result.error());
+                    processed += count;
                     String status = result.status().toUpperCase(Locale.ROOT);
-                    if (pilot && processed == 1) {
-                        status = awaitPilotConfirmation(plan.adapter(), row.id(), result);
-                    }
+                    if (pilot && processed == 1) status = awaitPilotConfirmation(plan.adapter(), row.id(), result);
                     switch (status) {
-                        case "CONFIRMED", "SUCCESS" -> confirmed++;
-                        case "FAILED" -> failed++;
-                        default -> pending++;
+                        case "CONFIRMED", "SUCCESS" -> confirmed += count;
+                        case "FAILED" -> failed += count;
+                        default -> pending += count;
                     }
                     int c = confirmed, f = failed, p = pending, done = processed;
                     String finalStatus = status;
+                    String activity = plan.bitcoinBatch() ? count + " Bitcoin output(s) · " + safe(result.hash())
+                            : shortRecipient(row.to()) + " · " + row.amount() + " " + plan.asset();
                     Platform.runLater(() -> {
                         sim.done = done;
                         sim.confirmed = c;
                         sim.pending = p;
                         sim.failed = f;
                         sim.progress = "Processed " + done + " / " + rows.size();
-                        sim.addLine(finalStatus + " · " + shortRecipient(row.to()) + " · " + row.amount() + " " + plan.asset());
+                        sim.addLine(finalStatus + " · " + activity);
                         applySimState();
                     });
+                    if ("UNKNOWN".equals(status)) {
+                        stopped = "Submission outcome unknown. Check the wallet history before retrying.";
+                        break;
+                    }
                     if (pilot && processed == 1 && !stopRequested) {
                         if (!"CONFIRMED".equals(status) && !"SUCCESS".equals(status)) {
                             stopped = "Pilot did not confirm. Remaining transfers are saved as planned.";

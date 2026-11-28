@@ -116,3 +116,12 @@
 .wallet-delete { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: #972b3f; }
 .wallet-delete:hover { -fx-background-color: #fae7ea; }
 .sim-side:focused {-fx-border-color: #465bc5;}
+
+.timeline-row {-fx-border-color: #dce3ee;}
+.timeline-path {-fx-stroke: #7386a4;}
+.timeline-waiting {-fx-stroke: #986006;}
+.timeline-started {-fx-background-color: #687e9d;}
+.timeline-broadcast {-fx-background-color: #465bc5;}
+.timeline-confirmed {-fx-background-color: #11825c;}
+.timeline-failed {-fx-background-color: #bd4056;}
+.content .simulation-timeline .timeline-lane {-fx-background-color: #e7edf7; -fx-text-fill: #17243b;}

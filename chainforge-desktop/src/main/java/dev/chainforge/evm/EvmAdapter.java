@@ -166,6 +166,12 @@ public final class EvmAdapter implements ChainAdapter {
 
     @Override
     public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset) {
+        return transfer(privateKey, to, amount, asset, ignored -> {});
+    }
+
+    @Override
+    public CompletableFuture<TransferResult> transfer(String privateKey, String to, BigDecimal amount, String asset,
+                                                      Consumer<String> onBroadcast) {
         return CompletableFuture.supplyAsync(() -> {
             try (Web3j w = client()) {
                 Credentials credentials = Credentials.create(privateKey);
@@ -176,12 +182,12 @@ public final class EvmAdapter implements ChainAdapter {
                     BigInteger units = amount.movePointRight(info.decimals()).setScale(0, RoundingMode.UNNECESSARY).toBigIntegerExact();
                     if (units.signum() <= 0)
                         throw new IllegalArgumentException("Token amount is below the smallest unit.");
-                    return send(w, credentials, contract, BigInteger.ZERO, tokenTransferData(to, units), "ERC-20 transfer");
+                    return send(w, credentials, contract, BigInteger.ZERO, tokenTransferData(to, units), "ERC-20 transfer", onBroadcast);
                 }
                 if (amount.signum() <= 0) throw new IllegalArgumentException("Amount must be positive.");
                 validateRecipient(to);
                 BigInteger wei = Convert.toWei(amount, Convert.Unit.ETHER).toBigIntegerExact();
-                return send(w, credentials, to, wei, "", "Native coin transfer");
+                return send(w, credentials, to, wei, "", "Native coin transfer", onBroadcast);
             } catch (Exception e) {
                 throw new RuntimeException(root(e), e);
             }
@@ -233,7 +239,7 @@ public final class EvmAdapter implements ChainAdapter {
      * a transfer that would fail on-chain (for example a recipient that needs more than the flat 21,000 gas of a
      * plain transfer, or one that rejects the call) is stopped BEFORE broadcasting and costs no fee.
      */
-    private TransferResult send(Web3j w, Credentials credentials, String target, BigInteger value, String data, String what) throws Exception {
+    private TransferResult send(Web3j w, Credentials credentials, String target, BigInteger value, String data, String what, Consumer<String> onBroadcast) throws Exception {
         String from = credentials.getAddress();
         BigInteger nonce = w.ethGetTransactionCount(from, DefaultBlockParameterName.PENDING).send().getTransactionCount();
         BigInteger gasPrice = w.ethGasPrice().send().getGasPrice();
@@ -250,6 +256,7 @@ public final class EvmAdapter implements ChainAdapter {
         String hash = sent.getTransactionHash();
         if (hash == null || hash.isBlank())
             throw new IllegalStateException("RPC did not return a transaction hash.");
+        onBroadcast.accept(hash);
         try {
             return awaitReceipt(w, hash, gasLimit);
         } catch (InterruptedException e) {

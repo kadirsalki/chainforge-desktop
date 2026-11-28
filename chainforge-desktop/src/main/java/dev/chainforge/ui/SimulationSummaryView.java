@@ -76,7 +76,8 @@ final class SimulationSummaryView {
         } catch (Exception ignored) {
             // fall back to the network key
         }
-        return "#" + j.id() + " · " + netName + " · " + localTime(j.created()) + " · " + j.recipients() + " recipients · " + safe(j.status()).replace('_', ' ').toLowerCase(Locale.ROOT);
+        String mode = List.of(safe(j.config()).split(";")).contains("bitcoinBatch=true") ? " · Batch" : "";
+        return "#" + j.id() + " · " + netName + mode + " · " + localTime(j.created()) + " · " + j.recipients() + " recipients · " + safe(j.status()).replace('_', ' ').toLowerCase(Locale.ROOT);
     }
 
     VBox build() {
@@ -149,13 +150,15 @@ final class SimulationSummaryView {
         });
         table.getColumns().addAll(List.of(cN, cLabel, cAddr, cAmount, cStatus, cHash));
 
-        // Rebuilds the table from the stored transfers of the selected batch.
+        var timelineView = new SimulationTimelineView(app);
+        // Rebuilds the table and chart from the stored transfers of the selected batch.
         Runnable loadRows = () -> {
             var job = jobs.getValue();
             var selectedIds = table.getSelectionModel().getSelectedItems().stream().map(SimRow::id)
                     .collect(java.util.stream.Collectors.toSet());
             table.getItems().clear();
             if (job == null) {
+                timelineView.update(null, List.of());
                 totals.setText("");
                 return;
             }
@@ -168,7 +171,10 @@ final class SimulationSummaryView {
                 BigDecimal sentAmt = BigDecimal.ZERO, confAmt = BigDecimal.ZERO, failAmt = BigDecimal.ZERO;
                 int conf = 0, pend = 0, fail = 0;
                 String asset = "";
-                for (var t : Repository.txsForJob(job.id())) {
+                var timedTransfers = Repository.timedTransfersForJob(job.id());
+                timelineView.update(job, timedTransfers);
+                for (var timed : timedTransfers) {
+                    var t = timed.transaction();
                     rows.add(new SimRow(t.id(), ++n, labels.getOrDefault(t.to(), ""), recipientDisplay(safe(t.to())), safe(t.amount()), safe(t.asset()), t.status(), t.hash(), t.network(), t.error()));
                     asset = safe(t.asset());
                     BigDecimal a;
@@ -316,7 +322,7 @@ final class SimulationSummaryView {
         FlowPane actions = new FlowPane(10, 8, refresh, copyTable, export, open, retry);
         panel.getChildren().addAll(section("SIMULATION SUMMARY"),
                 muted("Select planned transfers or confirmed failures to review a retry. Pending and unknown submissions require investigation."),
-                jobs, metrics, totals, table, actions);
+                jobs, metrics, timelineView.node(), totals, table, actions);
         reload.run();
         return panel;
     }
